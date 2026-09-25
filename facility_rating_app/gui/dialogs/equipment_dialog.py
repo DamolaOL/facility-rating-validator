@@ -1,0 +1,151 @@
+from datetime import date
+from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout,
+    QLabel, QLineEdit, QTabWidget, QVBoxLayout, QWidget, QPushButton, QScrollArea)
+from facility_rating_app.config.constants import DEFAULT_CONDITIONS, GUIDE_CONDITIONS
+from facility_rating_app.models.rating_profiles import relay_ratings, convert_matrix, equipment_kind
+from facility_rating_app.models.catalog import EquipmentData
+from facility_rating_app.services.equipment_service import EquipmentService
+from facility_rating_app.gui.widgets.common import display, optional_number
+from facility_rating_app.gui.widgets.rating_grid import RatingGrid
+
+
+class EquipmentDialog(QDialog):
+    def __init__(self, service: EquipmentService, data: EquipmentData | None = None,
+                 readonly: bool = False, parent=None) -> None:
+        super().__init__(parent)
+        self.service, self.data = service, data
+        self.saved_id: int | None = None
+        self.setWindowTitle("View equipment" if readonly else ("Edit equipment" if data else "Add equipment"))
+        self.resize(760, 640)
+        layout = QVBoxLayout(self)
+        tabs = QTabWidget()
+        layout.addWidget(tabs)
+        details = QWidget()
+        form = QFormLayout(details)
+        self.fields = {}
+        labels = [("name", "Equipment name *"), ("code", "Equipment code"),
+                  ("voltage", "Voltage (kV)"), ("capacity", "Current capacity (A)"),
+                  ("manufacturer", "Manufacturer"), ("model", "Model"),
+                  ("description", "Description"), ("installation_date", "Installation date (YYYY-MM-DD)")]
+        labels += [("max_ratio", "CT maximum ratio (e.g. 3000:5)"), ("tap_ratio", "CT tap ratio (e.g. 2000:5)"),
+                   ("rating_factor", "CT rating factor"), ("conductor_type", "Conductor type / size"),
+                   ("relay_mva", "RelayTrip rating (MVA)")]
+        for key, label in labels:
+            field = QLineEdit(display(getattr(data, key, None)))
+            field.setReadOnly(readonly)
+            self.fields[key] = field
+            form.addRow(label, field)
+        self.equipment_type = QComboBox()
+        self.equipment_type.setEditable(True)
+        self.equipment_type.addItems(["Circuit Breaker", "Disconnect Switch", "Bus", "Bus Tie", "Conductor", "Current Transformer", "Line Trap", "RelayThermal", "RelayTrip", "Circuit Switcher", "Other"])
+        if data:
+            self.equipment_type.setCurrentText(data.equipment_type)
+        self.equipment_type.setEnabled(not readonly)
+        form.insertRow(2, "Equipment type *", self.equipment_type)
+        self.unit = QComboBox()
+        self.unit.addItems(["A", "MVA"])
+        self.unit.setCurrentText(data.rating_unit if data else "A")
+        self.unit.setEnabled(not readonly)
+        form.addRow("Matrix rating unit", self.unit)
+        details_scroll = QScrollArea()
+        details_scroll.setWidgetResizable(True)
+        details_scroll.setWidget(details)
+        tabs.addTab(details_scroll, "Details")
+        rating_page = QWidget()
+        rating_layout = QVBoxLayout(rating_page)
+        info = QLabel("Blank ratings remain missing. Changing units converts entered ratings using the voltage, rounded to six decimals.")
+        info.setWordWrap(True)
+        rating_layout.addWidget(info)
+        self.profile = QComboBox()
+        self.profile.addItems(["Legacy: four conditions", "Guide: day/night, ten conditions"])
+        self.profile.setCurrentIndex(1 if data and (data.matrix_profile == "guide" or any(r.condition in GUIDE_CONDITIONS for r in data.ratings)) else 0)
+        self.profile.setEnabled(not readonly)
+        rating_layout.addWidget(self.profile)
+        self.grid = RatingGrid(data.ratings if data else (), readonly, unit=self.unit.currentText(),
+                               conditions=GUIDE_CONDITIONS if self.profile.currentIndex() else DEFAULT_CONDITIONS)
+        rating_layout.addWidget(self.grid)
+        self.grid_unit = self.unit.currentText()
+        self.grid_profile = self.profile.currentIndex()
+        def rebuild(*_):
+            try:
+                ratings = self.grid.ratings()
+                ratings = convert_matrix(ratings, self.grid_unit, self.unit.currentText(),
+                                         optional_number(self.fields["voltage"].text()))
+                grid = RatingGrid(ratings, readonly, conditions=GUIDE_CONDITIONS if self.profile.currentIndex() else DEFAULT_CONDITIONS,
+                                  unit=self.unit.currentText())
+                rating_layout.replaceWidget(self.grid, grid)
+                self.grid.deleteLater()
+                self.grid = grid
+                self.grid_unit, self.grid_profile = self.unit.currentText(), self.profile.currentIndex()
+            except ValueError as exc:
+                self.unit.blockSignals(True)
+                self.profile.blockSignals(True)
+                self.unit.setCurrentText(self.grid_unit)
+                self.profile.setCurrentIndex(self.grid_profile)
+                self.unit.blockSignals(False)
+                self.profile.blockSignals(False)
+                self.error.setText(str(exc))
+        self.profile.currentIndexChanged.connect(rebuild)
+        self.unit.currentTextChanged.connect(rebuild)
+        generate = QPushButton("Generate relay matrix from specifications")
+        generate.setEnabled(not readonly)
+        def generate_relay():
+            try:
+                item = relay_ratings(self.form_data())
+                self.unit.blockSignals(True)
+                self.profile.blockSignals(True)
+                self.unit.setCurrentText("MVA")
+                self.profile.setCurrentIndex(1)
+                self.unit.blockSignals(False)
+                self.profile.blockSignals(False)
+                grid = RatingGrid(item.ratings, unit="MVA")
+                rating_layout.replaceWidget(self.grid, grid)
+                self.grid.deleteLater()
+                self.grid = grid
+                self.grid_unit, self.grid_profile = "MVA", 1
+                self.error.setText("Relay matrix generated in MVA. Review and save. Values are rounded to six decimal places.")
+            except ValueError as exc:
+                self.error.setText(str(exc))
+        generate.clicked.connect(generate_relay)
+        rating_layout.addWidget(generate)
+        def type_fields():
+            kind = equipment_kind(self.equipment_type.currentText())
+            for field in ("max_ratio", "tap_ratio", "rating_factor"):
+                form.setRowVisible(self.fields[field], kind == "ct")
+            form.setRowVisible(self.fields["conductor_type"], kind == "conductor")
+            form.setRowVisible(self.fields["relay_mva"], kind == "relaytrip")
+            generate.setVisible(kind in {"relaythermal", "relaytrip"})
+        self.equipment_type.currentTextChanged.connect(type_fields)
+        type_fields()
+        tabs.addTab(rating_page, "Rating matrix")
+        self.error = QLabel()
+        self.error.setWordWrap(True)
+        self.error.setStyleSheet("color: #b42318;")
+        layout.addWidget(self.error)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close if readonly else
+            QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        buttons.rejected.connect(self.reject)
+        if not readonly:
+            buttons.accepted.connect(self.save)
+        layout.addWidget(buttons)
+
+    def form_data(self) -> EquipmentData:
+        values = {key: field.text().strip() for key, field in self.fields.items()}
+        return EquipmentData(name=values["name"], equipment_type=self.equipment_type.currentText().strip(),
+                code=values["code"] or None, voltage=optional_number(values["voltage"]),
+                capacity=optional_number(values["capacity"]), manufacturer=values["manufacturer"] or None,
+                model=values["model"] or None, description=values["description"] or None,
+                installation_date=date.fromisoformat(values["installation_date"]) if values["installation_date"] else None,
+                ratings=self.grid.ratings(), id=self.data.id if self.data else None, rating_unit=self.unit.currentText(),
+                max_ratio=values["max_ratio"] or None, tap_ratio=values["tap_ratio"] or None,
+                rating_factor=optional_number(values["rating_factor"]), conductor_type=values["conductor_type"] or None,
+                relay_mva=optional_number(values["relay_mva"]), matrix_profile="guide" if self.profile.currentIndex() else "legacy")
+
+    def save(self) -> None:
+        try:
+            data = self.form_data()
+            self.saved_id = self.service.save(data)
+        except ValueError as exc:
+            self.error.setText(str(exc))
+            return
+        self.accept()

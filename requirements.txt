@@ -1,0 +1,6 @@
+SQLAlchemy>=2.0,<3
+pytest>=8,<10
+PySide6>=6.8,<7
+pandas>=2.2,<4
+openpyxl>=3.1,<4
+# Qt Charts is included in PySide6.
