@@ -59,17 +59,22 @@ release, or push a version tag matching `pyproject.toml` (for example `v0.6.1`).
 When all tests and packaged smoke checks pass, the tag workflow creates a **draft**
 release with the ZIPs and checksums. Inspect the assets, then publish the release.
 
-The shareable release page is:
+The source repository remains private. Public downloads are published separately
+in `adeniyi12/facility-rating-validator-downloads`, containing only installation
+instructions and release packages. The shareable release page is:
 
-`https://github.com/adeniyi12/facility-rating-validator/releases/tag/v0.6.1`
+`https://github.com/adeniyi12/facility-rating-validator-downloads/releases/tag/v0.6.1`
 
 Direct downloads follow:
 
-`https://github.com/adeniyi12/facility-rating-validator/releases/download/v0.6.1/FacilityRatingValidator-0.6.1-Windows-x64.zip`
+`https://github.com/adeniyi12/facility-rating-validator-downloads/releases/download/v0.6.1/FacilityRatingValidator-0.6.1-Windows-x64.zip`
 
 Use `macOS-arm64` or `macOS-x64` in place of `Windows-x64` for Mac downloads.
-These links work only after publication. A private repository requires repository
-access; publishing a release does not make a private repository's assets public.
+These public links require no GitHub account. The existing workflow still creates
+draft releases in the private source repository. For future versions, download the
+approved ZIPs and checksums, verify their SHA-256 values, and publish those assets
+in the public downloads repository. Update its README links to the new version.
+Do not copy source commits, working databases, or local settings into that repository.
 
 ## Signing
 
