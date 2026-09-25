@@ -39,10 +39,11 @@ def main():
     executable = bundle / (f"Contents/MacOS/{NAME}" if mac else f"{NAME}.exe")
     with tempfile.TemporaryDirectory(prefix="facility-rating-build-") as temporary:
         result = Path(temporary) / "result.txt"
-        subprocess.run([str(executable), "--smoke-test", str(result)],
-                       cwd=temporary, check=True, timeout=120)
-        if not result.exists() or result.read_text().strip() != "ok":
-            raise RuntimeError("Packaged smoke test did not report success")
+        completed = subprocess.run([str(executable), "--smoke-test", str(result)],
+                                   cwd=temporary, timeout=120)
+        report = result.read_text(encoding="utf-8") if result.exists() else "No smoke-test report was written."
+        if completed.returncode != 0 or report.strip() != "ok":
+            raise RuntimeError(f"Packaged smoke test failed:\n{report}")
     architecture = {"amd64": "x64", "x86_64": "x64", "aarch64": "arm64"}.get(
         platform.machine().lower(), platform.machine().lower())
     release = ROOT / "release"

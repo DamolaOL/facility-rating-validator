@@ -1,5 +1,6 @@
 """Exercise bundled dependencies in isolated temporary storage before distribution."""
 import argparse
+from contextlib import closing
 import os
 from pathlib import Path
 import sqlite3
@@ -22,7 +23,7 @@ def main(argv=None):
         database = root / "smoke.sqlite3"
         if cli(["--db", str(database), "--seed-demo", "--calculate", "1"]) != 0:
             raise RuntimeError("Packaged seed/calculation failed")
-        with sqlite3.connect(database) as connection:
+        with closing(sqlite3.connect(database)) as connection:
             if connection.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                 raise RuntimeError("Packaged database integrity check failed")
         workbook = root / "roundtrip.xlsx"
