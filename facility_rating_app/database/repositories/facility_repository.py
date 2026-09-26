@@ -34,7 +34,8 @@ class FacilityRepository:
         facility = self.get_with_equipment(facility_id)
         return tuple(
             EquipmentMatrix(
-                EquipmentReference(link.equipment.id, link.equipment.equipment_name, link.equipment.equipment_code),
+                EquipmentReference(link.equipment.id, link.equipment.equipment_name, link.equipment.equipment_code,
+                                   link.equipment.profile.values.get("category") if link.equipment.profile else None),
                 tuple(RatingValue(row.temperature_f, row.condition, row.rating_value)
                       for row in link.equipment.ratings),
                 link.equipment.rating_unit,

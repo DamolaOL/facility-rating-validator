@@ -18,7 +18,7 @@ class Report:
 
 
 def references(items: tuple[EquipmentReference, ...]) -> str:
-    return '; '.join(f'{item.code or item.name} [#{item.id}]' for item in items)
+    return '; '.join(f'{item.label} [#{item.id}]' for item in items)
 
 
 def calculation_report(run: CalculationRun, kind: str = 'Calculation results') -> Report:
@@ -31,8 +31,8 @@ def calculation_report(run: CalculationRun, kind: str = 'Calculation results') -
     if kind == 'Final facility rating format':
         if not any(condition in GUIDE_CONDITIONS for condition in run.conditions):
             raise ValueError('This report requires a day/night guide calculation. Legacy conditions cannot be inferred as day/night ratings.')
-        metadata += (('Rating unit', 'MVA'), ('Report precision', 'Six decimal places'),
-                     ('Missing values', 'Blank cells are unavailable, including unsupplied STE 2-hour ratings.'))
+        metadata += (('Rating unit', 'MVA'), ('Conversion precision', 'Nearest whole number'),
+                     ('Missing values', 'Blank cells are unavailable.'))
         headers = ('Temperature °F',) + tuple(CONDITION_LABELS[c] for c in GUIDE_CONDITIONS)
         points = {(r.temperature_f, r.condition): r for r in run.results}
         def value(t, c):
@@ -41,13 +41,13 @@ def calculation_report(run: CalculationRun, kind: str = 'Calculation results') -
                 return None
             with localcontext(Context(prec=50)):
                 result = point.facility_rating if unit == 'MVA' else amps_to_mva(point.facility_rating, facility.voltage)
-                return result.quantize(Decimal('0.000001'))
+                return result
         seasons = {95: ' (Summer)', 60: ' (Light Load)', 50: ' (Winter)'}
         rows = tuple((f'{t:g}F{seasons.get(t, "")}',) + tuple(value(t, c) for c in GUIDE_CONDITIONS)
                      for t in run.temperatures)
     elif kind == 'Facility equipment':
-        headers = ('ID', 'Name', 'Code', 'Type', 'Voltage kV', 'Capacity A', 'Manufacturer', 'Model', 'Installation date', 'Description')
-        rows = tuple((r.id, r.name, r.code, r.equipment_type, r.voltage, r.capacity, r.manufacturer,
+        headers = ('ID', 'Name', 'Code', 'Equipment category', 'Type', 'Voltage kV', 'Capacity A', 'Manufacturer', 'Model', 'Installation date', 'Description')
+        rows = tuple((r.id, r.name, r.code, r.category, r.equipment_type, r.voltage, r.capacity, r.manufacturer,
                       r.model, r.installation_date.isoformat() if r.installation_date else None, r.description) for r in run.inputs.equipment)
     elif kind == 'Facility rating table':
         headers = ('Temperature °F',) + tuple(label for c in run.conditions for label in (f'{c} {unit}', f'{c} limiter', f'{c} missing equipment'))

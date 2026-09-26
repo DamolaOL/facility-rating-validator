@@ -26,6 +26,8 @@ class EquipmentData:
     conductor_type: str | None = None
     relay_mva: Decimal | None = None
     matrix_profile: str = "legacy"
+    category: str | None = None
+    location: str | None = None
 
 
 @dataclass(frozen=True)

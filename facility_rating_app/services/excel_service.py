@@ -1,5 +1,6 @@
 """Value-only Excel exchange. Validation is read-only; insertion is one transaction."""
 from dataclasses import dataclass
+from facility_rating_app.models.import_identity import classify_import, normalized
 from datetime import date, datetime
 from io import BytesIO
 from pathlib import Path
@@ -24,7 +25,7 @@ FIELDS = {
     "installation_date": "Installation Date", "key": "Equipment Key",
     "rating_unit": "Rating Unit", "max_ratio": "Max Ratio", "tap_ratio": "Tap Ratio",
     "rating_factor": "Rating Factor", "conductor_type": "Conductor Type", "relay_mva": "Relay MVA",
-    "matrix_profile": "Matrix Profile",
+    "matrix_profile": "Matrix Profile", "category": "Equipment Category", "location": "Location",
 }
 CONDITIONS = ("NORMAL", "LTE", "STE", "LOAD_DUMP")
 
@@ -47,6 +48,8 @@ class ImportPlan:
     equipment: tuple[EquipmentData, ...]
     errors: tuple[str, ...]
     warnings: tuple[str, ...]
+    skipped: tuple[EquipmentData, ...] = ()
+    source: tuple[EquipmentData, ...] = ()
 
 
 def blank(value: object) -> bool:
@@ -66,7 +69,7 @@ def read_workbook(path: str) -> tuple[bytes, tuple[str, ...]]:
         raise ValueError("Cannot read this Excel workbook.") from exc
 
 
-def read_sheet(content: bytes, name: str, header_row: int = 1) -> SheetData:
+def read_sheet(content: bytes, name: str, header_row: int = 1, rating_unit: str | None = None) -> SheetData:
     if header_row < 1:
         raise ValueError("Header row must be positive.")
     book = load_workbook(BytesIO(content), read_only=False, data_only=False)
@@ -77,7 +80,7 @@ def read_sheet(content: bytes, name: str, header_row: int = 1) -> SheetData:
         # Some spreadsheet producers cache incorrect used ranges. Read actual cells
         # so an understated dimension cannot silently drop equipment or ratings.
         # The guide has two header rows. Normalize it before the existing mapping/validation steps.
-        wide = wide_rows(sheet)
+        wide = wide_rows(sheet, rating_unit)
         if wide is not None:
             headers, values, sources = wide
             return SheetData(headers, values, sources[0] if sources else 5, sources)
@@ -145,7 +148,7 @@ class ExcelService:
                     if isinstance(value, InvalidCell):
                         raise ValueError(f"{FIELDS.get(key, key)}: {value.message}")
                 metadata = {}
-                for key in ("name", "code", "equipment_type", "manufacturer", "model", "description", "key"):
+                for key in ("name", "code", "equipment_type", "manufacturer", "model", "description", "key", "category", "location"):
                     value = values.get(key)
                     metadata[key] = None if blank(value) else str(value).strip()
                 for key in ("voltage", "capacity"):
@@ -163,8 +166,9 @@ class ExcelService:
                 value = values.get("installation_date")
                 metadata["installation_date"] = (None if blank(value) else value.date() if isinstance(value, datetime)
                     else value if isinstance(value, date) else date.fromisoformat(str(value).strip()))
+                identity = tuple(normalized(metadata[k]) for k in ("location", "category", "equipment_type"))
                 group_key = ("key", metadata["key"]) if metadata["key"] else (("code", metadata["code"]) if metadata["code"] else
-                    ("name", metadata["name"], metadata["equipment_type"]))
+                    (("identity", *identity) if all(identity) else ("name", metadata["name"], metadata["equipment_type"])))
                 group = groups.setdefault(group_key, {"metadata": metadata.copy(), "ratings": [], "temps": set(), "row": row_number})
                 for key, value in metadata.items():
                     previous = group["metadata"][key]
@@ -191,7 +195,7 @@ class ExcelService:
             except (ValueError, TypeError) as exc:
                 errors.append(f"Row {row_number}: {exc}")
         items = []
-        codes = self.equipment.existing_codes()
+
         for group in groups.values():
             metadata = group["metadata"].copy()
             metadata.pop("key")
@@ -201,10 +205,6 @@ class ExcelService:
             metadata["matrix_profile"] = metadata["matrix_profile"] or "legacy"
             if not metadata["name"] or not metadata["equipment_type"]:
                 errors.append(f"Row {group['row']}: Equipment Name and Equipment Type are required.")
-            if metadata["code"]:
-                if metadata["code"] in codes:
-                    errors.append(f"Row {group['row']}: Equipment code {metadata['code']} already exists or is duplicated.")
-                codes.add(metadata["code"])
             item = EquipmentData(**metadata, ratings=tuple(group["ratings"]))
             try:
                 validate_profile(item)
@@ -213,12 +213,14 @@ class ExcelService:
             items.append(item)
         if not items:
             errors.append("No equipment rows were found.")
-        return ImportPlan(tuple(items), tuple(errors), tuple(warnings))
+        new, skipped, conflicts = classify_import(items, self.equipment.list_equipment())
+        errors.extend(conflicts)
+        return ImportPlan(new, tuple(errors), tuple(warnings), skipped, tuple(items))
 
     def insert(self, plan: ImportPlan) -> tuple[int, ...]:
-        if plan.errors or not plan.equipment:
+        if plan.errors or not (plan.equipment or plan.skipped):
             raise ValueError("Resolve validation errors before importing.")
-        return self.equipment.insert_many(plan.equipment)
+        return self.equipment.import_many(plan.source or plan.equipment)
 
     def export(self, path: str, records: list[EquipmentData] | None = None) -> None:
         """None produces the blank application template; [] exports an empty catalog."""
@@ -266,12 +268,12 @@ class ExcelService:
         notes = book.create_sheet("Instructions")
         for text in ["Equipment import template — supplied ratings only", "Name and Type are required. Codes are optional and unique.",
                      "One row per equipment and temperature (°F); Rating Unit is A or MVA. Capacity remains A; voltage is kV.",
-                     "Matrix Profile is legacy (four conditions) or guide (ten day/night conditions). Missing STE 2-hour values remain missing.",
-                     "Repeat metadata. Grouping: Equipment Key, else code, else name + type. Use distinct keys for same-name equipment.",
+                     "Matrix Profile is legacy (four conditions) or guide (eight day/night conditions).",
+                     "Repeat metadata. Grouping: Equipment Key, else code, else complete Location + Category + Type, else name + type.",
                      "Enter codes as text to preserve leading zeroes. Optional metadata may be left blank.",
                      "Blank ratings remain missing; zero is a valid rating. No formulas are calculated.",
                      "Dates: YYYY-MM-DD. Save formulas as values before importing.",
-                     "Imports add new equipment; existing codes are rejected. Review and confirm before insertion.",
+                     "Imports match Location + Equipment Category + Equipment Type. Identical records are skipped; changed or ambiguous matches block import.",
                      "Standard conditions: Normal, LTE, STE, Load Dump. Extra conditions use Rating: CONDITION headers.",
                      "Values exceeding Excel's 15-digit precision are exported as exact decimal text."]:
             notes.append([text])

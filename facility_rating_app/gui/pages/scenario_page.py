@@ -219,8 +219,8 @@ class ScenarioPage(QWidget):
                 return value.quantize(Decimal('.01')) if value is not None else "N/A"
         def limiters(result) -> str:
             if result.facility_rating is None:
-                return "Missing: " + ", ".join(f"{r.code or r.name} [#{r.id}]" for r in result.missing_equipment)
-            return ", ".join(f"{r.code or r.name} [#{r.id}]" for r in result.limiting_equipment)
+                return "Missing: " + ", ".join(f"{r.label} [#{r.id}]" for r in result.missing_equipment)
+            return ", ".join(f"{r.label} [#{r.id}]" for r in result.limiting_equipment)
         populate(self.table, [(index, [p.current.temperature_f, p.current.condition,
             p.current.facility_rating if p.current.facility_rating is not None else "Missing",
             p.proposed.facility_rating if p.proposed.facility_rating is not None else "Missing", p.difference,

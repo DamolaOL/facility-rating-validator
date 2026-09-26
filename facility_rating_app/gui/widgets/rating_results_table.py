@@ -30,8 +30,8 @@ class RatingResultsTable(QTableWidget):
                     rating.setText("Incomplete")
                 else:
                     rating.setText(rating_display(result.facility_rating))
-                missing = ", ".join(ref.code or ref.name for ref in result.missing_equipment)
-                names = ", ".join(ref.code or ref.name for ref in result.limiting_equipment)
+                missing = ", ".join(ref.label for ref in result.missing_equipment)
+                names = ", ".join(ref.label for ref in result.limiting_equipment)
                 limiter = CatalogCell("Missing: " + missing if missing else names)
                 details = "\n".join(result.warnings) if result.warnings else "\n".join(
                     f"{ref.name} ({ref.code or 'no code'}, ID {ref.id})" for ref in result.limiting_equipment)

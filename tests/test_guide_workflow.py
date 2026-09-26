@@ -70,19 +70,93 @@ def test_wide_import_preserves_day_night_identity_and_missing_values(context):
     ids, plan, data = import_utility(equipment)
     assert len(ids) == 2  # Distinct source rows must not merge same-position equipment.
     assert data.source_rows == (5, 5, 6, 6)
-    assert len(plan.warnings) == 9  # Eight missing STE 2h cells plus one absent source cell.
+    assert len(plan.warnings) == 1  # One absent source cell.
     first = equipment.get(ids[0])
     assert first.rating_unit == 'MVA'
     assert first.max_ratio == '2000:5'
     facility = facilities.save(FacilityData('Line', 'Station', equipment_ids=ids))
     run = calculations.calculate(facility)
     assert run.conditions == GUIDE_CONDITIONS
-    assert len(run.results) == 380
+    assert len(run.results) == 304
     points = {(r.temperature_f, r.condition): r for r in run.results}
     assert points[130, 'NORMAL_DAY'].facility_rating == 80
     assert points[130, 'NORMAL_NIGHT'].facility_rating == 180
-    assert points[130, 'STE_2H_DAY'].facility_rating is None
+    assert not any('STE_2H' in c for c in run.conditions)
     assert points[125, 'LD_15M_NIGHT'].missing_equipment[0].id == ids[1]
+    assert calculations.get(run.id) == run
+
+
+@pytest.mark.parametrize('unit', ['A', 'MVA'])
+def test_category_report_with_seasonal_headers_and_explicit_units(context, unit):
+    book = utility_workbook()
+    sheet = book.active
+    sheet['A1'] = 'Approved Ratings report'
+    sheet['B4'] = 'Equip Category'
+    sheet['A6'] = 'Other station'
+    sheet['D4'] = 'VoltageKV'
+    for cell in sheet[3]:
+        if cell.value:
+            cell.value = cell.value.replace('130F', '95F (Summer)').replace('125F', '60F (Light Load)')
+    source = content(book)
+    with pytest.raises(ValueError, match='Select'):
+        read_sheet(source, sheet.title)
+    data = read_sheet(source, sheet.title, rating_unit=unit)
+    service = ExcelService(context[0])
+    plan = service.validate(data, auto_mapping(data))
+    assert not plan.errors
+    assert len(plan.equipment) == 2
+    assert plan.equipment[0].name == 'Same position'
+    assert plan.equipment[0].category == 'Same position'
+    assert plan.equipment[0].rating_unit == unit
+    assert plan.equipment[0].voltage == 138
+    assert {r.temperature_f for r in plan.equipment[0].ratings} == {95, 60}
+    assert len(plan.warnings) == 1
+    ids = service.insert(plan)
+    assert len(ids) == 2
+    facility = context[1].save(FacilityData('Category test', 'Station', equipment_ids=ids))
+    run = context[2].calculate(facility)
+    point = next(r for r in run.results if r.temperature_f == 95 and r.condition == 'NORMAL_DAY')
+    assert point.limiting_equipment[0].category == 'Same position'
+    assert context[2].get(run.id) == run
+    assert any('Same position' in row[3] for row in calculation_report(run).rows)
+
+
+def test_conversion_rounds_results_without_rounding_factor():
+    from facility_rating_app.models.rating_profiles import convert_matrix
+    rows = (RatingValue(Decimal(130), 'NORMAL', Decimal(1000)),)
+    assert amps_to_mva(1000, 138) == 239
+    assert amps_to_mva(1003, 138) == 240
+    assert convert_matrix(rows, 'A', 'MVA', 138)[0].rating_value == 239
+    reverse = (RatingValue(Decimal(130), 'NORMAL', Decimal(239)),)
+    assert convert_matrix(reverse, 'MVA', 'A', 138)[0].rating_value == 1000
+    assert convert_matrix(rows, 'A', 'A', 138) == rows
+
+
+def test_explicit_unit_cannot_override_conflicting_title():
+    with pytest.raises(ValueError, match='conflicts'):
+        read_sheet(content(utility_workbook()), 'Excel Export', rating_unit='A')
+
+
+def test_retired_two_hour_columns_are_excluded(context):
+    book = utility_workbook()
+    book.active['X3'] = '130F'
+    book.active['X4'] = 'STE (2Hr) Day'
+    book.active['X5'] = 1
+    _, plan, data = import_utility(context[0], book)
+    assert not any('STE_2H' in header for header in data.headers)
+    assert not any('STE_2H' in r.condition for item in plan.equipment for r in item.ratings)
+
+
+def test_category_is_distinct_from_name_and_code_in_saved_results(context):
+    equipment, facilities, calculations, _ = context
+    identifier = equipment.save(EquipmentData('Position 1', 'OilBreaker', code='BR-01', category='BREAKER',
+        voltage=Decimal(138), matrix_profile='guide',
+        ratings=(RatingValue(Decimal(130), 'NORMAL_DAY', Decimal(1000)),)))
+    facility = facilities.save(FacilityData('Category facility', 'Station', equipment_ids=(identifier,)))
+    run = calculations.calculate(facility)
+    ref = run.results[0].limiting_equipment[0]
+    assert ref.label == 'BR-01 (BREAKER)'
+    assert 'BR-01 (BREAKER)' in calculation_report(run).rows[0][3]
     assert calculations.get(run.id) == run
 
 
@@ -121,9 +195,9 @@ def test_guide_export_round_trip_preserves_specs_units_and_profiles(context, tmp
 def test_relay_generation_uses_supplied_rules(context):
     equipment = context[0]
     thermal = relay_ratings(EquipmentData('Thermal', 'RelayThermal', voltage=Decimal(138), capacity=Decimal(2000)))
-    assert len(thermal.ratings) == 380
+    assert len(thermal.ratings) == 304
     assert thermal.rating_unit == 'MVA'
-    assert thermal.ratings[0].rating_value == Decimal('478.046023')
+    assert thermal.ratings[0].rating_value == Decimal('478')
     assert len({r.rating_value for r in thermal.ratings}) == 1
     trip = relay_ratings(EquipmentData('Trip', 'RelayTrip', voltage=Decimal(138), relay_mva=Decimal(500)))
     assert all(r.rating_value == 500 for r in trip.ratings)
@@ -180,22 +254,22 @@ def test_missing_voltage_blocks_mixed_unit_conversion(context):
     assert calculations.list_history(facility) == ()
 
 
-def test_final_report_layout_keeps_missing_ste_blank(context, tmp_path):
+def test_final_report_layout_has_eight_conditions(context, tmp_path):
     equipment, facilities, calculations, _ = context
     ids, _, _ = import_utility(equipment)
     facility = facilities.save(FacilityData('Test facility', 'Station', equipment_ids=ids))
     run = calculations.calculate(facility)
     report = calculation_report(run, 'Final facility rating format')
-    assert len(report.rows) == 38 and len(report.headers) == 11
-    assert report.rows[0][1:4] == (Decimal(80), Decimal(80), None)
+    assert len(report.rows) == 38 and len(report.headers) == 9
+    assert report.rows[0][1:4] == (Decimal(80), Decimal(80), Decimal(80))
     path = tmp_path / 'final.xlsx'
     export_report(report, str(path))
     book = load_workbook(path)
     sheet = book['Final Facility Rating']
     assert sheet['B2'].value == 'Test facility'
     assert sheet['C3'].value == 'Norm Day'
-    assert sheet['L3'].value == 'LD (15Min) Night'
-    assert sheet['E4'].value is None
+    assert sheet['J3'].value == 'LD (15Min) Night'
+    assert sheet['E4'].value == 80
     assert sheet['B11'].value == '95F (Summer)'
     assert sheet['B18'].value == '60F (Light Load)'
     assert sheet['B20'].value == '50F (Winter)'
@@ -215,17 +289,17 @@ def test_additive_database_upgrade_and_old_snapshot_defaults(context):
     run = calculations.calculate(facility)
     assert len(run.results) == 152 and run.results[0].facility_rating == 1200
     encoded = encode_inputs(run.inputs)
-    for field in ('rating_unit', 'max_ratio', 'tap_ratio', 'rating_factor', 'conductor_type', 'relay_mva', 'matrix_profile'):
+    for field in ('rating_unit', 'max_ratio', 'tap_ratio', 'rating_factor', 'conductor_type', 'relay_mva', 'matrix_profile', 'category'):
         encoded['equipment'][0].pop(field)
     assert decode_inputs(encoded) == run.inputs
 
 
-def test_empty_guide_profile_still_evaluates_ten_conditions(context):
+def test_empty_guide_profile_still_evaluates_eight_conditions(context):
     equipment, facilities, calculations, _ = context
     identifier = equipment.save(EquipmentData('Missing', 'LineTrap', matrix_profile='guide', rating_unit='MVA'))
     facility = facilities.save(FacilityData('Line', 'Station', equipment_ids=(identifier,)))
     run = calculations.calculate(facility)
-    assert len(run.results) == 380
+    assert len(run.results) == 304
     assert all(point.facility_rating is None for point in run.results)
 
 

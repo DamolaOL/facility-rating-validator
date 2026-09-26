@@ -13,7 +13,12 @@ class RatingGrid(QTableWidget):
         super().__init__(parent)
         self.temperatures = sorted(set(map(Decimal, DEFAULT_TEMPERATURES)) | {r.temperature_f for r in ratings}, reverse=True)
         defaults = conditions or (GUIDE_CONDITIONS if any(r.condition in GUIDE_CONDITIONS for r in ratings) else DEFAULT_CONDITIONS)
-        self.conditions = list(defaults) + sorted({r.condition for r in ratings} - set(defaults))
+        retired = {"STE_2H_DAY", "STE_2H_NIGHT"}
+        # Retired conditions are not editable, but an unrelated metadata edit
+        # must not destroy previously supplied values.
+        self.retired_ratings = tuple(r for r in ratings if r.condition in retired)
+        self.conditions = [c for c in defaults if c not in retired] + sorted(
+            {r.condition for r in ratings} - set(defaults) - retired)
         self.setRowCount(len(self.temperatures))
         self.setColumnCount(len(self.conditions))
         self.setHorizontalHeaderLabels([f"{CONDITION_LABELS.get(c, c)} ({unit})" for c in self.conditions])
@@ -39,4 +44,4 @@ class RatingGrid(QTableWidget):
                 if value:
                     result.append(RatingValue(temperature, condition,
                         finite_decimal(value, f"{display(temperature)}°F / {condition}", nonnegative=True)))
-        return tuple(result)
+        return tuple(result) + self.retired_ratings

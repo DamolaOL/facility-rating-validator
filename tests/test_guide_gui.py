@@ -40,13 +40,13 @@ def test_relay_form_generates_and_persists_guide_matrix(app, context):
     dialog.fields['voltage'].setText('138')
     dialog.fields['capacity'].setText('2000')
     button(dialog, 'Generate relay matrix from specifications').click()
-    assert dialog.grid.columnCount() == 10
+    assert dialog.grid.columnCount() == 8
     assert dialog.unit.currentText() == 'MVA'
-    assert dialog.grid.item(0, 0).text() == '478.046023'
+    assert dialog.grid.item(0, 0).text() == '478'
     dialog.save()
     record = context[0].get(dialog.saved_id)
     assert record.matrix_profile == 'guide'
-    assert len(record.ratings) == 380
+    assert len(record.ratings) == 304
     dialog.close()
 
 
@@ -58,7 +58,7 @@ def test_changing_unit_converts_values_and_missing_voltage_is_rejected(app, cont
     assert dialog.grid.item(0, 0).text() == '1000'
     dialog.fields['voltage'].setText('138')
     dialog.unit.setCurrentText('MVA')
-    assert dialog.grid.item(0, 0).text() == '239.023011'
+    assert dialog.grid.item(0, 0).text() == '239'
     assert 'MVA' in dialog.grid.horizontalHeaderItem(0).text()
     dialog.close()
 
@@ -81,7 +81,7 @@ def test_lookup_excludes_assigned_records_and_invalidates_stale_matches(app, con
     dialog.close()
 
 
-def test_dashboard_renders_ten_conditions_and_mva_labels(app, context):
+def test_dashboard_renders_eight_conditions_and_mva_labels(app, context):
     equipment, facilities, calculations = context
     record = relay_ratings(EquipmentData('Relay', 'RelayTrip', voltage=Decimal(138), relay_mva=Decimal(500)))
     identifier = equipment.save(record)
@@ -89,20 +89,21 @@ def test_dashboard_renders_ten_conditions_and_mva_labels(app, context):
     run = calculations.calculate(facility)
     page = FacilityDetailPage(calculations, facilities, equipment)
     page.show_run(run)
-    assert len(page.cards) == 10
+    assert len(page.cards) == 8
     assert all(card.value.text() == '500 MVA' for card in page.cards.values())
     assert 'MVA' in page.table.horizontalHeaderItem(1).text()
     assert any(axis.titleText() == 'Rating (MVA)' for axis in page.profile.chart().axes())
     page.close()
 
 
-def test_wide_workbook_wizard_imports_without_manual_column_mapping(app, context, tmp_path):
+@pytest.mark.parametrize('explicit_unit', [False, True])
+def test_wide_workbook_wizard_imports_without_manual_column_mapping(app, context, tmp_path, explicit_unit):
     import time
     from openpyxl import Workbook
     from facility_rating_app.gui.dialogs.excel_import_dialog import ExcelImportDialog
     book = Workbook()
     sheet = book.active
-    sheet['A1'] = 'Facility ratings (MVA)'
+    sheet['A1'] = 'Approved Ratings report' if explicit_unit else 'Facility ratings (MVA)'
     sheet.append([])
     sheet['D3'] = '130F'
     for column, value in enumerate(('Position', 'Equip Type', 'Voltage kV', 'Norm Day'), 1):
@@ -123,6 +124,12 @@ def test_wide_workbook_wizard_imports_without_manual_column_mapping(app, context
     wizard.load_file(str(path))
     wait()
     wizard.next()
+    if explicit_unit:
+        wizard.load_preview()
+        wait()
+        assert wizard.sheet_data is None
+        assert 'Select' in wizard.status_labels[1].text()
+        wizard.rating_unit.setCurrentIndex(wizard.rating_unit.findData('MVA'))
     wizard.load_preview()
     wait()
     wizard.next()
@@ -130,7 +137,7 @@ def test_wide_workbook_wizard_imports_without_manual_column_mapping(app, context
     wait()
     assert not wizard.plan.errors
     assert wizard.plan.equipment[0].rating_unit == 'MVA'
-    assert len(wizard.plan.warnings) == 9
+    assert len(wizard.plan.warnings) == 7
     wizard.confirm.setChecked(True)
     wizard.accept()
     wait()
@@ -144,14 +151,54 @@ def test_generated_replacement_does_not_inherit_retired_equipment_metadata(app, 
     from datetime import date
     old = EquipmentData('Relay position', 'RelayThermal', code='OLD-RELAY', voltage=Decimal(138),
                         capacity=Decimal(2000), manufacturer='Old manufacturer', model='Old model',
-                        installation_date=date(1990, 1, 1), description='Verified on the old unit')
+                        installation_date=date(1990, 1, 1), description='Verified on the old unit', category='LOAD RELAY')
     dialog = SpecificationDialog(context[0], old)
     button(dialog, 'Create replacement using relay rule').click()
     replacement = context[0].get(dialog.selected_id)
+    assert replacement.category == 'LOAD RELAY'
     assert replacement.name == old.name
     assert replacement.manufacturer is None
     assert replacement.model is None
     assert replacement.installation_date is None
     assert replacement.description is None
     assert replacement.code is None
+    dialog.close()
+
+
+def test_metadata_edit_preserves_retired_ratings(app, context):
+    old = EquipmentData('Old breaker', 'OilBreaker', matrix_profile='guide', rating_unit='MVA',
+        ratings=(RatingValue(Decimal(130), 'NORMAL_DAY', Decimal(100)),
+                 RatingValue(Decimal(130), 'STE_2H_DAY', Decimal(123))))
+    identifier = context[0].save(old)
+    dialog = EquipmentDialog(context[0], context[0].get(identifier))
+    assert 'STE_2H_DAY' not in dialog.grid.conditions
+    dialog.fields['category'].setText('BREAKER')
+    dialog.save()
+    saved = context[0].get(identifier)
+    assert set(saved.ratings) == set(old.ratings)
+    assert saved.category == 'BREAKER'
+    dialog.close()
+
+
+def test_unit_toggle_does_not_accumulate_rounding_loss(app, context):
+    old = EquipmentData('Breaker', 'OilBreaker', voltage=Decimal(138), matrix_profile='guide',
+        ratings=(RatingValue(Decimal(130), 'NORMAL_DAY', Decimal(1)),))
+    dialog = EquipmentDialog(context[0], old)
+    dialog.unit.setCurrentText('MVA')
+    assert dialog.grid.item(0, 0).text() == '0'
+    dialog.unit.setCurrentText('A')
+    assert dialog.grid.item(0, 0).text() == '1'
+    dialog.close()
+
+
+def test_edit_after_conversion_becomes_new_conversion_source(app, context):
+    old = EquipmentData('Breaker', 'OilBreaker', voltage=Decimal(138), matrix_profile='guide',
+        ratings=(RatingValue(Decimal(130), 'NORMAL_DAY', Decimal(1000)),))
+    dialog = EquipmentDialog(context[0], old)
+    dialog.unit.setCurrentText('MVA')
+    dialog.grid.item(0, 0).setText('478')
+    dialog.unit.setCurrentText('A')
+    assert dialog.grid.item(0, 0).text() == '2000'
+    dialog.unit.setCurrentText('MVA')
+    assert dialog.grid.item(0, 0).text() == '478'
     dialog.close()

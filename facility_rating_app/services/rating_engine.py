@@ -44,6 +44,8 @@ class RatingEngine:
             required_text(ref.name, "Equipment name")
             if ref.code is not None:
                 required_text(ref.code, "Equipment code")
+            if ref.category is not None:
+                required_text(ref.category, "Equipment category")
         ids = [item.equipment.id for item in equipment]
         if len(set(ids)) != len(ids):
             raise RatingValidationError("Duplicate equipment assignment.")
@@ -67,7 +69,7 @@ class RatingEngine:
                 values = [matrix.get((temperature, condition)) for matrix in matrices]
                 missing = tuple(item.equipment for item, value in zip(equipment, values) if value is None)
                 if missing:
-                    names = ", ".join(ref.code or ref.name for ref in missing)
+                    names = ", ".join(ref.label for ref in missing)
                     warning = (f"Facility rating cannot be confidently calculated at {temperature}°F / "
                                f"{condition} because ratings are missing for: {names}.")
                     results.append(RatingResult(temperature, condition, None, (), missing,

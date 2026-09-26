@@ -85,7 +85,7 @@ class FacilityDetailPage(QWidget):
         equipment_actions.addWidget(self.review_button)
         body.addLayout(equipment_actions)
         self.equipment_table = QTableWidget()
-        configure_table(self.equipment_table, ["Equipment", "Code", "Type", "Voltage (kV)", "Rating records"])
+        configure_table(self.equipment_table, ["Equipment", "Code", "Equipment category", "Type", "Voltage (kV)", "Rating records"])
         self.equipment_table.setFixedHeight(165)
         body.addWidget(self.equipment_table)
         self.results_panel = QWidget()
@@ -173,7 +173,7 @@ class FacilityDetailPage(QWidget):
         facility = inputs.facility
         voltage = f"{display(facility.voltage)} kV" if facility.voltage is not None else "Not specified"
         self.metadata.setText(f"{facility.name} · {facility.substation}\nVoltage: {voltage} · Equipment: {len(inputs.equipment)} · Last calculated: {self.last_calculated}")
-        populate(self.equipment_table, [(item.id, [item.name, item.code, item.equipment_type, item.voltage, len(item.ratings)]) for item in inputs.equipment])
+        populate(self.equipment_table, [(item.id, [item.name, item.code, item.category, item.equipment_type, item.voltage, len(item.ratings)]) for item in inputs.equipment])
 
     def clear_display(self) -> None:
         """Do not leave another run's data visible when selection/loading changes."""
@@ -284,11 +284,11 @@ class FacilityDetailPage(QWidget):
                 card.detail.clear()
             elif result.facility_rating is None:
                 card.value.setText("Incomplete")
-                card.detail.setText("Missing: " + ", ".join(ref.code or ref.name for ref in result.missing_equipment))
+                card.detail.setText("Missing: " + ", ".join(ref.label for ref in result.missing_equipment))
                 card.setToolTip("\n".join(result.warnings))
             else:
                 card.value.setText(f"{rating_display(result.facility_rating)} {result.rating_unit}")
-                card.detail.setText(f"at {display(temperature)} °F\n" + ", ".join(ref.code or ref.name for ref in result.limiting_equipment))
+                card.detail.setText(f"at {display(temperature)} °F\n" + ", ".join(ref.label for ref in result.limiting_equipment))
                 card.setToolTip(f"Exact rating: {result.facility_rating} {result.rating_unit}")
 
     def calculate(self) -> None:

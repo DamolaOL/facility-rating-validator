@@ -1,20 +1,22 @@
 """Pure domain rules for equipment specifications, units and supplied relay formulas."""
 from dataclasses import replace
-from decimal import Decimal, DecimalException, Context, localcontext
+from decimal import Decimal, DecimalException, Context, localcontext, ROUND_HALF_UP
 import re
 
 from facility_rating_app.config.constants import DEFAULT_TEMPERATURES, GUIDE_CONDITIONS
 from facility_rating_app.models.catalog import EquipmentData
 from facility_rating_app.models.rating import EquipmentMatrix, EquipmentReference, RatingValue, finite_decimal, required_text
 
-PROFILE_FIELDS = ("rating_unit", "max_ratio", "tap_ratio", "rating_factor", "conductor_type", "relay_mva", "matrix_profile")
+PROFILE_FIELDS = ("rating_unit", "max_ratio", "tap_ratio", "rating_factor", "conductor_type", "relay_mva", "matrix_profile", "category", "location")
 
 
 def equipment_kind(value: str) -> str:
     key = re.sub(r"[^a-z0-9]", "", str(value or "").lower())
-    return {"circuitbreaker": "breaker", "sf6breaker": "breaker", "breakerbushingct": "ct",
+    return {"circuitbreaker": "breaker", "sf6breaker": "breaker", "oilbreaker": "breaker",
+            "breakerbushingct": "ct", "bushingct": "ct",
             "currenttransformer": "ct", "substationconductorovhd": "conductor",
-            "substationtubularbus": "conductor", "bus": "conductor"}.get(key, key)
+            "substationtubularbus": "conductor", "bus": "conductor", "tubularbus": "conductor",
+            "rectangularbus": "conductor", "conductorovhd": "conductor"}.get(key, key)
 
 
 def ratio(value: str | None) -> str | None:
@@ -33,6 +35,10 @@ def validate_profile(item: EquipmentData, require_specs: bool = False) -> None:
         raise ValueError("Rating unit must be A or MVA.")
     if item.matrix_profile not in ("legacy", "guide"):
         raise ValueError("Matrix profile must be legacy or guide.")
+    if item.location is not None:
+        required_text(item.location, "Equipment location")
+    if item.category is not None:
+        required_text(item.category, "Equipment category")
     kind = equipment_kind(item.equipment_type)
     for field in ("voltage", "capacity", "rating_factor", "relay_mva"):
         value = getattr(item, field)
@@ -66,13 +72,22 @@ def normalize_profile(item: EquipmentData) -> EquipmentData:
     return replace(item, **fields, max_ratio=ratio(item.max_ratio), tap_ratio=ratio(item.tap_ratio))
 
 
-def amps_to_mva(value: object, voltage: object) -> Decimal:
+def _conversion_factor(voltage: object) -> Decimal:
     voltage = finite_decimal(voltage, "Conversion voltage")
     if voltage <= 0:
         raise ValueError("A positive voltage in kV is required to convert amps to MVA.")
     try:
         with localcontext(Context(prec=40)):
-            return finite_decimal(value, "Current", nonnegative=True) * voltage * Decimal(3).sqrt() / 1000
+            return voltage * Decimal(3).sqrt() / 1000
+    except DecimalException as exc:
+        raise ValueError("Current or voltage exceeds the supported conversion range.") from exc
+
+
+def amps_to_mva(value: object, voltage: object) -> Decimal:
+    try:
+        with localcontext(Context(prec=40)):
+            return (finite_decimal(value, "Current", nonnegative=True) * _conversion_factor(voltage)).quantize(
+                Decimal('1'), rounding=ROUND_HALF_UP)
     except DecimalException as exc:
         raise ValueError("Current or voltage exceeds the supported conversion range.") from exc
 
@@ -85,7 +100,7 @@ def relay_ratings(item: EquipmentData) -> EquipmentData:
     try:
         with localcontext(Context(prec=40)):
             value = (amps_to_mva(item.capacity, item.voltage) if kind == "relaythermal" else
-                     finite_decimal(item.relay_mva, "Relay MVA", nonnegative=True)).quantize(Decimal("0.000001"))
+                     finite_decimal(item.relay_mva, "Relay MVA", nonnegative=True).quantize(Decimal("0.000001")))
     except DecimalException as exc:
         raise ValueError("Relay rating exceeds the supported conversion range.") from exc
     return replace(item, rating_unit="MVA", matrix_profile="guide", ratings=tuple(
@@ -97,7 +112,7 @@ def convert_matrix(rows: tuple[RatingValue, ...], source: str, target: str, volt
         raise ValueError("Unsupported rating units conversion.")
     if source == target or not rows:
         return rows
-    factor = amps_to_mva(1, voltage)
+    factor = _conversion_factor(voltage)
     try:
         with localcontext(Context(prec=40)):
             result = []
@@ -105,7 +120,7 @@ def convert_matrix(rows: tuple[RatingValue, ...], source: str, target: str, volt
                 value = row.rating_value
                 if value is not None:
                     value = finite_decimal(value, "Rating", nonnegative=True)
-                    value = (value * factor if target == "MVA" else value / factor).quantize(Decimal("0.000001"))
+                    value = (value * factor if target == "MVA" else value / factor).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
                 result.append(replace(row, rating_value=value))
             return tuple(result)
     except DecimalException as exc:
@@ -124,5 +139,5 @@ def matrices(items: tuple[EquipmentData, ...], unit: str) -> tuple[EquipmentMatr
                 raise ValueError(f"{item.name}: voltage is required to compare A ratings in MVA.")
             rows = tuple(replace(r, rating_value=None if r.rating_value is None else
                                  amps_to_mva(r.rating_value, item.voltage)) for r in rows)
-        result.append(EquipmentMatrix(EquipmentReference(item.id, item.name, item.code), rows, unit))
+        result.append(EquipmentMatrix(EquipmentReference(item.id, item.name, item.code, item.category), rows, unit))
     return tuple(result)

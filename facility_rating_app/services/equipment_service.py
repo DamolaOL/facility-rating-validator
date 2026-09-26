@@ -70,6 +70,21 @@ class EquipmentService:
         with transaction(self.factory) as session:
             return tuple(self._save(session, item) for item in items)
 
+    def import_many(self, items: tuple[EquipmentData, ...]) -> tuple[int, ...]:
+        """Recheck identity in the write transaction, including skipped records."""
+        from facility_rating_app.models.import_identity import classify_import
+        if not items or any(item.id is not None for item in items):
+            raise ServiceError("Import must contain new equipment records only.")
+        with transaction(self.factory) as session:
+            # Acquire SQLite's writer lock without changing any row, before reading matches.
+            from sqlalchemy import text
+            session.execute(text("UPDATE equipment SET id = id WHERE 0"))
+            existing = [equipment_data(item) for item in EquipmentRepository(session).list_equipment()]
+            new, _, errors = classify_import(items, existing)
+            if errors:
+                raise ServiceError("\n".join(errors))
+            return tuple(self._save(session, item) for item in new)
+
     def existing_codes(self) -> set[str]:
         with transaction(self.factory) as session:
             return EquipmentRepository(session).codes()

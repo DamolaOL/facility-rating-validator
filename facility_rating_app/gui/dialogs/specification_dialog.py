@@ -48,7 +48,7 @@ class SpecificationDialog(QDialog):
                 if key in values:
                     values[key] = optional_number(values[key] or "")
             # The new unit occupies the same position, but has no inherited asset history.
-            return EquipmentData(name=old.name, equipment_type=old.equipment_type, **values)
+            return EquipmentData(name=old.name, equipment_type=old.equipment_type, category=old.category, location=old.location, **values)
         def find():
             invalidate()
             try:

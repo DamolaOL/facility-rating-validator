@@ -55,7 +55,7 @@ interactive testing or establish compatibility with every OS version.
 The repository is https://github.com/adeniyi12/facility-rating-validator.
 The `Desktop packages` Actions workflow builds Apple Silicon macOS, Intel macOS,
 and Windows x64 independently. Run it manually to get Actions artifacts without a
-release, or push a version tag matching `pyproject.toml` (for example `v0.6.1`).
+release, or push a version tag matching `pyproject.toml` (for example `v0.6.2`).
 When all tests and packaged smoke checks pass, the tag workflow creates a **draft**
 release with the ZIPs and checksums. Inspect the assets, then publish the release.
 
@@ -63,11 +63,11 @@ The source repository remains private. Public downloads are published separately
 in `adeniyi12/facility-rating-validator-downloads`, containing only installation
 instructions and release packages. The shareable release page is:
 
-`https://github.com/adeniyi12/facility-rating-validator-downloads/releases/tag/v0.6.1`
+`https://github.com/adeniyi12/facility-rating-validator-downloads/releases/tag/v0.6.2`
 
 Direct downloads follow:
 
-`https://github.com/adeniyi12/facility-rating-validator-downloads/releases/download/v0.6.1/FacilityRatingValidator-0.6.1-Windows-x64.zip`
+`https://github.com/adeniyi12/facility-rating-validator-downloads/releases/download/v0.6.2/FacilityRatingValidator-0.6.2-Windows-x64.zip`
 
 Use `macOS-arm64` or `macOS-x64` in place of `Windows-x64` for Mac downloads.
 These public links require no GitHub account. The existing workflow still creates

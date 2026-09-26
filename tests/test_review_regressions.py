@@ -154,3 +154,39 @@ def test_model_validation_imports_no_services_database_or_gui():
         '"facility_rating_app.gui", "PySide6", "sqlalchemy")) for name in sys.modules)'],
         text=True, capture_output=True)
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize('kind, expected', [('OilBreaker', 'breaker'), ('BushingCT', 'ct'),
+    ('TubularBus', 'conductor'), ('RectangularBus', 'conductor'), ('ConductorOvhd', 'conductor')])
+def test_report_equipment_types_use_specification_rules(kind, expected):
+    from facility_rating_app.models.rating_profiles import equipment_kind, validate_profile
+    assert equipment_kind(kind) == expected
+    with pytest.raises(ValueError, match='Required specifications'):
+        validate_profile(EquipmentData('Position', kind, voltage=Decimal(138)), require_specs=True)
+
+
+@pytest.mark.parametrize('category', [123, '', '  ', ' BREAKER'])
+def test_engine_rejects_invalid_category(category):
+    from facility_rating_app.models.rating import EquipmentReference, EquipmentMatrix
+    from facility_rating_app.services.rating_engine import RatingEngine
+    with pytest.raises(ValueError, match='category'):
+        RatingEngine().calculate((EquipmentMatrix(EquipmentReference(1, 'Breaker', category=category), ()),))
+
+
+def test_scenario_category_survives_save_and_apply(context):
+    equipment, facilities, calculations, _ = context
+    old = equipment.save(relay_ratings(EquipmentData('Old', 'RelayTrip', category='LOAD RELAY',
+        voltage=Decimal(138), relay_mva=Decimal(100))))
+    new = equipment.save(relay_ratings(EquipmentData('New', 'RelayTrip', category='NEW RELAY',
+        voltage=Decimal(138), relay_mva=Decimal(200))))
+    facility = facilities.save(FacilityData('Line', 'Station', equipment_ids=(old,)))
+    service = ScenarioService(calculations)
+    preview = service.preview(facility, old, new)
+    saved = service.get_history(service.save_preview(preview))
+    assert saved.scenario == preview
+    assert saved.scenario.points[0].current.limiting_equipment[0].category == 'LOAD RELAY'
+    assert saved.scenario.points[0].proposed.limiting_equipment[0].category == 'NEW RELAY'
+    applied = service.apply(preview)
+    assert applied.inputs.facility.equipment_ids == (new,)
+    assert calculations.get(applied.id) == applied
+    assert applied.results[0].limiting_equipment[0].category == 'NEW RELAY'

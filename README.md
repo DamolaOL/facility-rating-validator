@@ -11,10 +11,13 @@ dashboard with persistent calculation snapshots, Excel equipment import/export, 
 
 The application supports the supplied utility export and replacement guide:
 
-1. Choose **Import Excel…**, select the workbook and **Excel Export** sheet, and
+1. Choose **Import Excel…**, select the workbook and its data sheet, and
    load the preview. The two-row temperature/condition headers are detected
    automatically. Each equipment row expands to temperature rows for review.
-   Position becomes the equipment name and Equip Type becomes its type. Distinct
+   Position (or Equip Category) becomes the equipment name and Equip Type becomes its type.
+   Seasonal temperature labels such as `95F (Summer)` are supported. If the title
+   omits rating units, select **A (amperes)** or **MVA** using the report's known units
+   before loading the preview. An explicit unit cannot contradict the title. Distinct
    source rows remain distinct even when their position names match. Validation
    identifies original source rows and temperatures; no data is saved until confirmation.
 2. Assign the imported records to a facility using the existing facility form.
@@ -27,25 +30,25 @@ The application supports the supplied utility export and replacement guide:
    or manual entry; the application does not invent equipment rating curves.
 4. For RelayThermal, enter voltage (kV) and current (A). **Create replacement using
    relay rule** generates MVA = A × kV × √3 / 1000 at every guide operating point.
-   For RelayTrip, enter the supplied MVA directly. Generated matrices have 380
-   values rounded to six decimal places. Creating a record does not apply it to
+   For RelayTrip, enter the supplied MVA directly. Generated matrices have 304
+   values; converted ratings are rounded to the nearest whole number. Creating a record does not apply it to
    the facility; calculate and review the replacement scenario first.
 5. **Add/Edit equipment** now includes CT/conductor/relay specifications, a matrix
    unit selector, and legacy/guide condition profiles. Changing units converts
-   entered matrix values using the entered positive voltage, rounded to six decimal
-   places. The relay matrix button explicitly replaces the draft matrix using the
+   entered matrix values using the entered positive voltage, rounded to the nearest whole
+   number. The relay matrix button explicitly replaces the draft matrix using the
    entered relay specifications. A capacity edit alone does not regenerate ratings.
 6. On **Reports**, select **Final facility rating format** and a saved calculation.
-   The Excel output includes the facility heading and 38 temperature rows with ten
+   The Excel output includes the facility heading and 38 temperature rows with eight
    ordered day/night columns, plus Summer (95°F), Light Load (60°F), and Winter
    (50°F) labels. Summary retains provenance and missing-data notes. Detailed reports
    remain available with all limiting and missing equipment.
 
-Guide profiles evaluate Normal, LTE 4hr, STE 2hr, STE 30min and LD 15min for both
-day and night, in MVA. The supplied source has eight conditions: its absent STE
-2hr day/night values remain missing, never copied from STE 30min. Its sample final
-table is a format reference, not an expected calculation result. With the supplied
-ten records, 302 of 380 points are complete; 130°F Normal Day is 624 MVA.
+Guide profiles evaluate Normal, LTE 4hr, STE 30min and LD 15min for both
+day and night, in MVA (304 points). STE 2hr is excluded from new calculations,
+matrix editing and the final facility report. Equipment Category is retained
+separately from equipment type and included with limiting equipment in results
+and reports. Historical calculation snapshots retain their original conditions.
 
 Legacy four-condition amp records and saved history remain supported. Existing
 databases gain an additive `equipment_profile` table at startup; the original
@@ -58,7 +61,7 @@ snapshots without profile fields load with legacy/A defaults.
 Both equipment Excel round trips and immutable calculation/scenario snapshots
 preserve units and specifications. Unit conversions during comparisons use a fixed
 40-digit Decimal context; source ratings are kept unchanged. The full approved
-equipment rating library and missing STE 2hr values must still be supplied.
+equipment rating library must still be supplied.
 
 ## Setup and run
 
@@ -128,9 +131,14 @@ History, Reports, and Settings complete the desktop workflow. The engineering di
   box and click **Import equipment** to insert the entire batch atomically.
   No rows are written during preview or validation. Any error blocks the batch.
 - Extra columns are ignored. Rows group by optional Equipment Key, otherwise
-  code, otherwise name + type. Use distinct keys for distinct same-name equipment.
+  code, otherwise the complete location/category/type identity, then name + type. Use distinct keys for distinct same-name equipment.
   Exported workbooks include keys automatically. Codes must be unique in the
-  database; imports add records and do not update existing codes. Keep codes as
+  database. Imports match Location + Equipment Category + Equipment Type, ignoring
+  case and extra spaces. Identical existing records are skipped. Changed matches,
+  ambiguous existing matches, and duplicate identities within a workbook block the
+  batch for review; imports never overwrite existing records. All three identity
+  fields are required for matching. Previously imported utility rows can also be
+  recognized from their stored location description and category/name. Keep codes as
   Excel text to retain leading zeroes. Dates use `YYYY-MM-DD`.
 - Mapped formulas/error cells, conflicting metadata, duplicate temperatures,
   invalid or lossy numbers, and missing required fields are reported with source

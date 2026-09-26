@@ -23,7 +23,7 @@ class EquipmentDialog(QDialog):
         details = QWidget()
         form = QFormLayout(details)
         self.fields = {}
-        labels = [("name", "Equipment name *"), ("code", "Equipment code"),
+        labels = [("name", "Equipment name *"), ("code", "Equipment code"), ("category", "Equipment category"), ("location", "Location"),
                   ("voltage", "Voltage (kV)"), ("capacity", "Current capacity (A)"),
                   ("manufacturer", "Manufacturer"), ("model", "Model"),
                   ("description", "Description"), ("installation_date", "Installation date (YYYY-MM-DD)")]
@@ -53,11 +53,11 @@ class EquipmentDialog(QDialog):
         tabs.addTab(details_scroll, "Details")
         rating_page = QWidget()
         rating_layout = QVBoxLayout(rating_page)
-        info = QLabel("Blank ratings remain missing. Changing units converts entered ratings using the voltage, rounded to six decimals.")
+        info = QLabel("Blank ratings remain missing. Changing units converts entered ratings using the voltage, rounded to the nearest whole number.")
         info.setWordWrap(True)
         rating_layout.addWidget(info)
         self.profile = QComboBox()
-        self.profile.addItems(["Legacy: four conditions", "Guide: day/night, ten conditions"])
+        self.profile.addItems(["Legacy: four conditions", "Guide: day/night, eight conditions"])
         self.profile.setCurrentIndex(1 if data and (data.matrix_profile == "guide" or any(r.condition in GUIDE_CONDITIONS for r in data.ratings)) else 0)
         self.profile.setEnabled(not readonly)
         rating_layout.addWidget(self.profile)
@@ -66,10 +66,18 @@ class EquipmentDialog(QDialog):
         rating_layout.addWidget(self.grid)
         self.grid_unit = self.unit.currentText()
         self.grid_profile = self.profile.currentIndex()
+        self.conversion_source = self.grid.ratings()
+        self.conversion_unit = self.grid_unit
+        self.rendered_ratings = self.conversion_source
         def rebuild(*_):
             try:
                 ratings = self.grid.ratings()
-                ratings = convert_matrix(ratings, self.grid_unit, self.unit.currentText(),
+                # Repeated unit toggles must not compound whole-number rounding.
+                # An actual edit establishes a new source in the displayed unit.
+                source, source_unit = (self.conversion_source, self.conversion_unit)
+                if ratings != self.rendered_ratings:
+                    source, source_unit = ratings, self.grid_unit
+                ratings = convert_matrix(source, source_unit, self.unit.currentText(),
                                          optional_number(self.fields["voltage"].text()))
                 grid = RatingGrid(ratings, readonly, conditions=GUIDE_CONDITIONS if self.profile.currentIndex() else DEFAULT_CONDITIONS,
                                   unit=self.unit.currentText())
@@ -77,6 +85,8 @@ class EquipmentDialog(QDialog):
                 self.grid.deleteLater()
                 self.grid = grid
                 self.grid_unit, self.grid_profile = self.unit.currentText(), self.profile.currentIndex()
+                self.conversion_source, self.conversion_unit = source, source_unit
+                self.rendered_ratings = grid.ratings()
             except ValueError as exc:
                 self.unit.blockSignals(True)
                 self.profile.blockSignals(True)
@@ -103,7 +113,9 @@ class EquipmentDialog(QDialog):
                 self.grid.deleteLater()
                 self.grid = grid
                 self.grid_unit, self.grid_profile = "MVA", 1
-                self.error.setText("Relay matrix generated in MVA. Review and save. Values are rounded to six decimal places.")
+                self.conversion_source = self.rendered_ratings = grid.ratings()
+                self.conversion_unit = "MVA"
+                self.error.setText("Relay matrix generated in MVA. Review and save. Converted values are rounded to the nearest whole number.")
             except ValueError as exc:
                 self.error.setText(str(exc))
         generate.clicked.connect(generate_relay)
@@ -132,7 +144,7 @@ class EquipmentDialog(QDialog):
     def form_data(self) -> EquipmentData:
         values = {key: field.text().strip() for key, field in self.fields.items()}
         return EquipmentData(name=values["name"], equipment_type=self.equipment_type.currentText().strip(),
-                code=values["code"] or None, voltage=optional_number(values["voltage"]),
+                location=values["location"] or None, category=values["category"] or None, code=values["code"] or None, voltage=optional_number(values["voltage"]),
                 capacity=optional_number(values["capacity"]), manufacturer=values["manufacturer"] or None,
                 model=values["model"] or None, description=values["description"] or None,
                 installation_date=date.fromisoformat(values["installation_date"]) if values["installation_date"] else None,

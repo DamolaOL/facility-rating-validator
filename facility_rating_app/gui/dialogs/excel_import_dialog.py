@@ -46,7 +46,7 @@ class ExcelImportDialog(QWizard):
         self.setOption(QWizard.WizardOption.NoBackButtonOnStartPage)
         self.file_page = ImportPage("1. Select workbook", lambda: self.content is not None and not self.busy)
         layout = QVBoxLayout(self.file_page)
-        layout.addWidget(QLabel("Import new equipment and supplied rating matrices. Existing equipment is never overwritten."))
+        layout.addWidget(QLabel("Import equipment and supplied ratings. Matching Location + Equipment Category + Equipment Type records are skipped if identical; changes require review."))
         self.path = QLineEdit()
         self.path.setReadOnly(True)
         layout.addWidget(self.path)
@@ -61,17 +61,26 @@ class ExcelImportDialog(QWizard):
         self.sheet = QComboBox()
         self.header_row = QSpinBox()
         self.header_row.setRange(1, 1000000)
+        self.rating_unit = QComboBox()
+        self.rating_unit.addItem("From report title", None)
+        self.rating_unit.addItem("A (amperes)", "A")
+        self.rating_unit.addItem("MVA", "MVA")
         reload = QPushButton("Load preview")
         reload.clicked.connect(self.load_preview)
         for widget in (QLabel("Sheet"), self.sheet, QLabel("Header row"), self.header_row, reload):
             bar.addWidget(widget)
         layout.addLayout(bar)
+        unit_bar = QHBoxLayout()
+        unit_bar.addWidget(QLabel("Utility report rating unit (required if absent from title)"))
+        unit_bar.addWidget(self.rating_unit)
+        layout.addLayout(unit_bar)
         self.preview = QTableWidget()
         self.preview.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         layout.addWidget(self.preview)
         layout.addWidget(QLabel("Preview shows the first 50 rows. Utility exports are detected automatically and expanded by temperature. Validation checks every row."))
         self.sheet.currentIndexChanged.connect(self.invalidate_sheet)
         self.header_row.valueChanged.connect(self.invalidate_sheet)
+        self.rating_unit.currentIndexChanged.connect(self.invalidate_sheet)
         self.addPage(self.sheet_page)
         self.mapping_page = ImportPage("3. Map columns", lambda: not self.busy)
         layout = QVBoxLayout(self.mapping_page)
@@ -153,6 +162,7 @@ class ExcelImportDialog(QWizard):
         if self.busy:
             return
         self.content = None
+        self.rating_unit.setCurrentIndex(0)
         self.path.clear()
         self.invalidate_sheet()
         self.file_page.completeChanged.emit()
@@ -189,7 +199,8 @@ class ExcelImportDialog(QWizard):
             self.preview.setVerticalHeaderLabels([str(result.source_rows[row] if result.source_rows else result.first_row + row) for row in range(self.preview.rowCount())])
             self.preview.resizeColumnsToContents()
             self.set_status(f"{len(result.rows)} source rows. Continue to column mapping.")
-        self.start_job(lambda: read_sheet(content, name, header), loaded)
+        unit = self.rating_unit.currentData()
+        self.start_job(lambda: read_sheet(content, name, header, unit), loaded)
 
     def mapping_values(self) -> dict[str, int]:
         return {key: combo.currentData() for key, combo in self.mapping.items() if combo.currentData() is not None}
@@ -223,7 +234,8 @@ class ExcelImportDialog(QWizard):
     def show_plan(self, plan: ImportPlan) -> None:
         self.plan = plan
         lines = [f"{len(plan.equipment)} equipment records; {sum(len(item.ratings) for item in plan.equipment)} supplied rating values.",
-                 f"{len(plan.errors)} errors; {len(plan.warnings)} missing-value warnings."]
+                 f"{len(plan.skipped)} existing records skipped; {len(plan.errors)} errors; {len(plan.warnings)} warnings.",
+                 "Repeat-import matching requires Location, Equipment Category and Equipment Type. Missing identity fields cannot be matched automatically."]
         lines.extend(plan.errors)
         lines.extend(plan.warnings)
         self.report.setPlainText("\n".join(lines))

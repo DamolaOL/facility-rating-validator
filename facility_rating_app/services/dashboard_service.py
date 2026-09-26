@@ -28,7 +28,7 @@ def limiting_distribution(run: CalculationRun) -> tuple[tuple[str, int], ...]:
     counts = Counter(ref.id for result in run.results if result.status == CalculationStatus.COMPLETE
                      for ref in result.limiting_equipment)
     references = {ref.id: ref for result in run.results for ref in result.limiting_equipment}
-    return tuple((f"{references[key].code or references[key].name} [#{key}]", count)
+    return tuple((f"{references[key].label} [#{key}]", count)
                  for key, count in sorted(counts.items(), key=lambda pair: (-pair[1], pair[0])))
 
 

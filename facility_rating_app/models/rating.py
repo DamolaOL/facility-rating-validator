@@ -31,6 +31,12 @@ class EquipmentReference:
     id: int
     name: str
     code: str | None = None
+    category: str | None = None
+
+    @property
+    def label(self) -> str:
+        identity = self.code or self.name
+        return f"{identity} ({self.category})" if self.category and self.category != identity else identity
 
 
 @dataclass(frozen=True)

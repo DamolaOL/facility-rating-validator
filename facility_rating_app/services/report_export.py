@@ -62,20 +62,20 @@ def export_report(report: Report, path: str) -> None:
                     sheet['B2'] = str(dict(report.metadata).get('Facility', ''))
                     sheet['B2'].data_type = 's'
                     sheet['B2'].font = Font(bold=True, size=14)
-                    sheet.merge_cells('B2:L2')
+                    sheet.merge_cells('B2:J2')
                     sheet.column_dimensions['A'].width = 3
                     sheet.column_dimensions['B'].width = 24
-                    for column in range(3, 13):
+                    for column in range(3, 11):
                         cell = sheet.cell(3, column)
                         cell.alignment = Alignment(wrap_text=True, horizontal='center', vertical='center')
                         sheet.column_dimensions[cell.column_letter].width = 17
                     sheet.row_dimensions[3].height = 34
                     sheet.freeze_panes = 'C4'
-                    for row in sheet.iter_rows(min_row=4, min_col=3, max_col=12):
+                    for row in sheet.iter_rows(min_row=4, min_col=3, max_col=10):
                         for cell in row:
                             if isinstance(cell.value, (int, float)):
                                 cell.number_format = '#,##0' if cell.value == int(cell.value) else '#,##0.000000'
-                    sheet.auto_filter.ref = f'B3:L{3 + len(report.rows)}'
+                    sheet.auto_filter.ref = f'B3:J{3 + len(report.rows)}'
                     sheet.sheet_view.showGridLines = False
                     sheet.sheet_properties.pageSetUpPr.fitToPage = True
                     sheet.page_setup.orientation = 'landscape'
@@ -83,7 +83,7 @@ def export_report(report: Report, path: str) -> None:
                     sheet.page_setup.fitToWidth = 1
                     sheet.page_setup.fitToHeight = 1
                     sheet.print_options.horizontalCentered = True
-                    sheet.print_area = f'B1:L{3 + len(report.rows)}'
+                    sheet.print_area = f'B1:J{3 + len(report.rows)}'
                 book.save(temporary)
             finally:
                 book.close()

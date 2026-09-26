@@ -32,7 +32,7 @@ def validate_saved_run(run: CalculationRun) -> None:
         for value in (item.voltage, item.capacity):
             if value is not None:
                 finite_decimal(value, "Equipment value", nonnegative=True)
-        equipment[identifier] = EquipmentReference(identifier, item.name, item.code)
+        equipment[identifier] = EquipmentReference(identifier, item.name, item.code, item.category)
         keys = set()
         for rating in item.ratings:
             key = (finite_decimal(rating.temperature_f, "Temperature"), required_text(rating.condition, "Condition"))

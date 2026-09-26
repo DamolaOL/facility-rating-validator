@@ -52,7 +52,7 @@ def scenario_insights(points: tuple[ScenarioPoint, ...], old_id: int) -> tuple[s
         before = {ref.id for ref in point.current.limiting_equipment}
         for ref in point.proposed.limiting_equipment:
             if ref.id not in before:
-                label = f"{ref.code or ref.name} [#{ref.id}]"
+                label = f"{ref.label} [#{ref.id}]"
                 new_limiters[label] = new_limiters.get(label, 0) + 1
     lines.extend(f"{name} becomes limiting at {count} comparable operating points (including ties)."
                  for name, count in sorted(new_limiters.items()))

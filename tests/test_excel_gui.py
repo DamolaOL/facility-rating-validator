@@ -214,3 +214,20 @@ def test_failed_preview_cannot_use_previous_sheet(app, services, tmp_path, monke
     assert not wizard.sheet_page.isComplete()
     assert wizard.status_labels[1].text() == 'Cannot load sheet'
     wizard.reject()
+
+
+def test_repeat_import_wizard_accepts_all_skipped(app, services, tmp_path):
+    equipment, _ = services
+    record = EquipmentData('Breaker', 'OilBreaker', category='BREAKER', location='Station')
+    equipment.save(record)
+    path = tmp_path / 'repeat.xlsx'
+    ExcelService(equipment).export(str(path), [record])
+    wizard = review(app, equipment, path)
+    assert not wizard.plan.errors and len(wizard.plan.skipped) == 1
+    assert '1 existing records skipped' in wizard.report.toPlainText()
+    wizard.confirm.setChecked(True)
+    wizard.accept()
+    wait(app, wizard)
+    assert wizard.imported_ids == ()
+    assert len(equipment.list_equipment()) == 1
+    wizard.close()
