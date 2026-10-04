@@ -51,6 +51,102 @@ def test_window_navigation_and_filters(app, services):
     window.close()
 
 
+def test_facility_delete_requires_confirmation_and_keeps_equipment(app, services, monkeypatch):
+    from facility_rating_app.models.catalog import FacilityData
+    equipment, facilities = services
+    eid = equipment.save(EquipmentData('Bus', 'Bus'))
+    fid = facilities.save(FacilityData('Delete me', 'Station', equipment_ids=(eid,)))
+    window = MainWindow(equipment, facilities)
+    page = window.facilities_page
+    page.refresh()
+    assert not page.delete_button.isEnabled()
+    page.table.selectRow(0)
+    assert page.delete_button.isEnabled()
+    def decline(dialog):
+        assert 'Delete me' in dialog.text()
+        assert 'saved calculations' in dialog.informativeText()
+        assert dialog.defaultButton() == dialog.button(QMessageBox.StandardButton.No)
+        return QMessageBox.StandardButton.No
+    monkeypatch.setattr(QMessageBox, 'exec', decline)
+    page.delete_button.click()
+    assert facilities.get(fid).id == fid
+    monkeypatch.setattr(QMessageBox, 'exec', lambda _: QMessageBox.StandardButton.Yes)
+    page.delete_button.click()
+    assert not facilities.list_facilities()
+    assert equipment.get(eid).id == eid
+    assert page.table.rowCount() == 0
+    window.close()
+
+
+def test_facility_delete_failure_and_busy_guard_preserve_rows(app, services, monkeypatch):
+    from facility_rating_app.models.catalog import FacilityData
+    equipment, facilities = services
+    eid = equipment.save(EquipmentData('Bus', 'Bus'))
+    fid = facilities.save(FacilityData('Keep me', 'Station', equipment_ids=(eid,)))
+    window = MainWindow(equipment, facilities)
+    page = window.facilities_page
+    page.refresh()
+    page.table.selectRow(0)
+    page.can_delete = lambda: False
+    monkeypatch.setattr(QMessageBox, 'exec', lambda _: pytest.fail('Must not ask while busy'))
+    page.delete_button.click()
+    assert 'Wait' in page.message.text()
+    page.can_delete = lambda: True
+    monkeypatch.setattr(QMessageBox, 'exec', lambda _: QMessageBox.StandardButton.Yes)
+    def fail(_, **kwargs):
+        raise ValueError('Deletion failed')
+    monkeypatch.setattr(facilities, 'delete', fail)
+    page.delete_button.click()
+    assert page.message.text() == 'Deletion failed'
+    assert facilities.get(fid).id == fid and page.table.rowCount() == 1
+    window.close()
+
+
+def test_facility_delete_clears_loaded_calculation_and_report(app, services, monkeypatch):
+    from facility_rating_app.models.catalog import FacilityData
+    from facility_rating_app.services.calculation_service import CalculationService
+    from facility_rating_app.services.report_service import calculation_report
+    equipment, facilities = services
+    eid = equipment.save(EquipmentData('Bus', 'Bus'))
+    fid = facilities.save(FacilityData('Facility', 'Station', equipment_ids=(eid,)))
+    calculations = CalculationService(facilities.factory)
+    run = calculations.calculate(fid)
+    window = MainWindow(equipment, facilities, calculations)
+    window.calculations_page.show_run(run)
+    window.reports_page.show_report(calculation_report(run))
+    page = window.facilities_page
+    page.refresh()
+    page.table.selectRow(0)
+    monkeypatch.setattr(QMessageBox, 'exec', lambda _: QMessageBox.StandardButton.Yes)
+    page.delete_button.click()
+    assert not facilities.list_facilities()
+    assert window.calculations_page.run is None
+    assert window.reports_page.report is None
+    assert window.scenarios_page.facility.count() == 0
+    window.close()
+
+
+def test_facility_changed_while_confirming_is_not_deleted(app, services, monkeypatch):
+    from dataclasses import replace
+    from facility_rating_app.models.catalog import FacilityData
+    equipment, facilities = services
+    eid = equipment.save(EquipmentData('Bus', 'Bus'))
+    fid = facilities.save(FacilityData('Original', 'Station', equipment_ids=(eid,)))
+    window = MainWindow(equipment, facilities)
+    page = window.facilities_page
+    page.refresh()
+    page.table.selectRow(0)
+    def concurrent_edit(dialog):
+        assert '0 saved calculations' in dialog.informativeText()
+        facilities.save(replace(facilities.get(fid), name='Changed elsewhere'))
+        return QMessageBox.StandardButton.Yes
+    monkeypatch.setattr(QMessageBox, 'exec', concurrent_edit)
+    page.delete_button.click()
+    assert facilities.get(fid).name == 'Changed elsewhere'
+    assert 'confirm deletion again' in page.message.text()
+    window.close()
+
+
 def test_equipment_dialog_preserves_failed_form_and_saves_grid(app, services):
     equipment, _ = services
     dialog = EquipmentDialog(equipment)

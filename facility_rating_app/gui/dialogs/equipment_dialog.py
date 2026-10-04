@@ -1,7 +1,7 @@
 from datetime import date
 from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout,
     QLabel, QLineEdit, QTabWidget, QVBoxLayout, QWidget, QPushButton, QScrollArea)
-from facility_rating_app.config.constants import DEFAULT_CONDITIONS, GUIDE_CONDITIONS
+from facility_rating_app.config.constants import GUIDE_CONDITIONS
 from facility_rating_app.models.rating_profiles import relay_ratings, convert_matrix, equipment_kind
 from facility_rating_app.models.catalog import EquipmentData
 from facility_rating_app.services.equipment_service import EquipmentService
@@ -24,6 +24,7 @@ class EquipmentDialog(QDialog):
         form = QFormLayout(details)
         self.fields = {}
         labels = [("name", "Equipment name *"), ("code", "Equipment code"), ("category", "Equipment category"), ("location", "Location"),
+                  ('position', 'Position'), ('cascade_id', 'Cascade equipment ID'),
                   ("voltage", "Voltage (kV)"), ("capacity", "Current capacity (A)"),
                   ("manufacturer", "Manufacturer"), ("model", "Model"),
                   ("description", "Description"), ("installation_date", "Installation date (YYYY-MM-DD)")]
@@ -44,28 +45,28 @@ class EquipmentDialog(QDialog):
         form.insertRow(2, "Equipment type *", self.equipment_type)
         self.unit = QComboBox()
         self.unit.addItems(["A", "MVA"])
-        self.unit.setCurrentText(data.rating_unit if data else "A")
+        self.unit.setCurrentText(data.rating_unit if data else "MVA")
         self.unit.setEnabled(not readonly)
         form.addRow("Matrix rating unit", self.unit)
         details_scroll = QScrollArea()
         details_scroll.setWidgetResizable(True)
         details_scroll.setWidget(details)
         tabs.addTab(details_scroll, "Details")
+        if data and data.source_metadata:
+            from PySide6.QtWidgets import QPlainTextEdit
+            source = QPlainTextEdit()
+            source.setReadOnly(True)
+            source.setPlainText('\n'.join(f'{key}: {value}' for key, value in data.source_metadata))
+            tabs.addTab(source, 'Source information')
         rating_page = QWidget()
         rating_layout = QVBoxLayout(rating_page)
-        info = QLabel("Blank ratings remain missing. Changing units converts entered ratings using the voltage, rounded to the nearest whole number.")
+        info = QLabel("Select cells to copy or paste Excel values using Cmd/Ctrl+C and Cmd/Ctrl+V, or right-click. Undo with Cmd/Ctrl+Z. Blank pasted cells clear values. Paste follows the displayed columns and unit. Blank ratings remain missing. Changing units converts entered ratings using the voltage, rounded to the nearest whole number.")
         info.setWordWrap(True)
         rating_layout.addWidget(info)
-        self.profile = QComboBox()
-        self.profile.addItems(["Legacy: four conditions", "Guide: day/night, eight conditions"])
-        self.profile.setCurrentIndex(1 if data and (data.matrix_profile == "guide" or any(r.condition in GUIDE_CONDITIONS for r in data.ratings)) else 0)
-        self.profile.setEnabled(not readonly)
-        rating_layout.addWidget(self.profile)
-        self.grid = RatingGrid(data.ratings if data else (), readonly, unit=self.unit.currentText(),
-                               conditions=GUIDE_CONDITIONS if self.profile.currentIndex() else DEFAULT_CONDITIONS)
+        self.grid = RatingGrid(data.ratings if data else (), readonly, unit=self.unit.currentText())
+        self.grid.status.connect(lambda message: self.error.setText(message))
         rating_layout.addWidget(self.grid)
         self.grid_unit = self.unit.currentText()
-        self.grid_profile = self.profile.currentIndex()
         self.conversion_source = self.grid.ratings()
         self.conversion_unit = self.grid_unit
         self.rendered_ratings = self.conversion_source
@@ -79,23 +80,20 @@ class EquipmentDialog(QDialog):
                     source, source_unit = ratings, self.grid_unit
                 ratings = convert_matrix(source, source_unit, self.unit.currentText(),
                                          optional_number(self.fields["voltage"].text()))
-                grid = RatingGrid(ratings, readonly, conditions=GUIDE_CONDITIONS if self.profile.currentIndex() else DEFAULT_CONDITIONS,
+                grid = RatingGrid(ratings, readonly, conditions=GUIDE_CONDITIONS,
                                   unit=self.unit.currentText())
+                grid.status.connect(lambda message: self.error.setText(message))
                 rating_layout.replaceWidget(self.grid, grid)
                 self.grid.deleteLater()
                 self.grid = grid
-                self.grid_unit, self.grid_profile = self.unit.currentText(), self.profile.currentIndex()
+                self.grid_unit = self.unit.currentText()
                 self.conversion_source, self.conversion_unit = source, source_unit
                 self.rendered_ratings = grid.ratings()
             except ValueError as exc:
                 self.unit.blockSignals(True)
-                self.profile.blockSignals(True)
                 self.unit.setCurrentText(self.grid_unit)
-                self.profile.setCurrentIndex(self.grid_profile)
                 self.unit.blockSignals(False)
-                self.profile.blockSignals(False)
                 self.error.setText(str(exc))
-        self.profile.currentIndexChanged.connect(rebuild)
         self.unit.currentTextChanged.connect(rebuild)
         generate = QPushButton("Generate relay matrix from specifications")
         generate.setEnabled(not readonly)
@@ -103,16 +101,14 @@ class EquipmentDialog(QDialog):
             try:
                 item = relay_ratings(self.form_data())
                 self.unit.blockSignals(True)
-                self.profile.blockSignals(True)
                 self.unit.setCurrentText("MVA")
-                self.profile.setCurrentIndex(1)
                 self.unit.blockSignals(False)
-                self.profile.blockSignals(False)
                 grid = RatingGrid(item.ratings, unit="MVA")
+                grid.status.connect(lambda message: self.error.setText(message))
                 rating_layout.replaceWidget(self.grid, grid)
                 self.grid.deleteLater()
                 self.grid = grid
-                self.grid_unit, self.grid_profile = "MVA", 1
+                self.grid_unit = "MVA"
                 self.conversion_source = self.rendered_ratings = grid.ratings()
                 self.conversion_unit = "MVA"
                 self.error.setText("Relay matrix generated in MVA. Review and save. Converted values are rounded to the nearest whole number.")
@@ -144,6 +140,8 @@ class EquipmentDialog(QDialog):
     def form_data(self) -> EquipmentData:
         values = {key: field.text().strip() for key, field in self.fields.items()}
         return EquipmentData(name=values["name"], equipment_type=self.equipment_type.currentText().strip(),
+                position=values['position'] or None, cascade_id=values['cascade_id'] or None,
+                source_metadata=self.data.source_metadata if self.data else (),
                 location=values["location"] or None, category=values["category"] or None, code=values["code"] or None, voltage=optional_number(values["voltage"]),
                 capacity=optional_number(values["capacity"]), manufacturer=values["manufacturer"] or None,
                 model=values["model"] or None, description=values["description"] or None,
@@ -151,7 +149,8 @@ class EquipmentDialog(QDialog):
                 ratings=self.grid.ratings(), id=self.data.id if self.data else None, rating_unit=self.unit.currentText(),
                 max_ratio=values["max_ratio"] or None, tap_ratio=values["tap_ratio"] or None,
                 rating_factor=optional_number(values["rating_factor"]), conductor_type=values["conductor_type"] or None,
-                relay_mva=optional_number(values["relay_mva"]), matrix_profile="guide" if self.profile.currentIndex() else "legacy")
+                relay_mva=optional_number(values["relay_mva"]), matrix_profile=("guide" if any(r.condition in GUIDE_CONDITIONS for r in self.grid.ratings())
+                    else self.data.matrix_profile if self.data else "guide"))
 
     def save(self) -> None:
         try:

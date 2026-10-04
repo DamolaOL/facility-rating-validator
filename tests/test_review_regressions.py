@@ -29,7 +29,7 @@ def test_wide_import_rejects_duplicate_metadata_headers():
         read_sheet(content(book), 'Excel Export')
 
 
-@pytest.mark.parametrize('title', ['A Facility Ratings Report', 'Facility ratings (A) / (MVA)'])
+@pytest.mark.parametrize('title', ['Facility ratings (A) / (MVA)'])
 def test_wide_import_requires_unambiguous_units(title):
     book = utility_workbook()
     book.active['A1'] = title

@@ -86,6 +86,10 @@ class MainWindow(QMainWindow):
         layout.addWidget(footer)
         self.setCentralWidget(central)
         self.sidebar.currentRowChanged.connect(self.navigate)
+        self.facilities_page.can_delete = lambda: not any(
+            page is not None and page.busy for page in
+            (self.calculations_page, self.scenarios_page, self.history_page, self.reports_page))
+        self.facilities_page.facility_deleted.connect(self.facility_deleted)
         self.sidebar.setCurrentRow(0)
         self.setStyleSheet("""
             QWidget { font-size: 13px; }
@@ -106,6 +110,19 @@ class MainWindow(QMainWindow):
             page = self.pages.currentWidget()
             if hasattr(page, "refresh"):
                 page.refresh()
+
+    def facility_deleted(self, identifier: int) -> None:
+        # Clear cached results so deleted history cannot still be viewed/exported.
+        if self.calculations_page is not None:
+            self.calculations_page.refresh()
+        if self.scenarios_page is not None:
+            self.scenarios_page.refresh()
+        if self.history_page is not None:
+            for table in self.history_page.tables:
+                table.setRowCount(0)
+        if self.reports_page is not None:
+            self.reports_page.clear_report()
+            self.reports_page.source.clear()
 
 
     def open_facility_dashboard(self, identifier: int) -> None:

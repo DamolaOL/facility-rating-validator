@@ -154,3 +154,73 @@ def test_chart_condition_choices_follow_actual_scenario_grid(app, context):
     wait(app, page)
     assert page.condition.count() == 1
     assert page.condition.currentText() == 'NORMAL'
+
+
+def test_queue_mixed_changes_and_apply(app, context, monkeypatch):
+    page = page_for(context)
+    page.add_change()
+    page.old.setCurrentIndex(page.old.findData(context[6]))
+    page.operation.setCurrentText('Remove')
+    assert not page.replacement.isEnabled()
+    page.add_change()
+    assert page.change_list.count() == 2
+    page.calculate()
+    wait(app, page)
+    assert len(page.scenario.changes) == 2
+    assert page.scenario.points[0].proposed.facility_rating == 200
+    page.save_scenario()
+    wait(app, page)
+    assert page.archived_id is not None
+    captured = []
+    def confirm(parent, title, text, *args):
+        captured.append(text)
+        return QMessageBox.StandardButton.Yes
+    monkeypatch.setattr(QMessageBox, 'question', confirm)
+    page.apply_replacement()
+    wait(app, page)
+    assert 'Replace' in captured[0] and 'Remove' in captured[0]
+    assert context[1].get(context[4]).equipment_ids == (context[7],)
+    assert not page.pending_changes and not page.change_list.count()
+    page.close()
+
+
+def test_remove_only_and_reject_duplicate_queue(app, context):
+    page = page_for(context)
+    page.operation.setCurrentText('Remove')
+    page.add_change()
+    page.add_change()
+    assert len(page.pending_changes) == 1
+    assert 'already' in page.message.text()
+    page.calculate()
+    wait(app, page)
+    assert page.scenario.points[0].proposed.facility_rating == 150
+    page.change_list.setCurrentRow(0)
+    page.remove_change()
+    assert page.scenario is None and not page.pending_changes
+    page.close()
+
+
+def test_changing_facility_clears_queued_changes(app, context):
+    from facility_rating_app.models.catalog import FacilityData
+    other = context[1].save(FacilityData('Other facility', 'Station', equipment_ids=(context[5],)))
+    page = page_for(context)
+    page.add_change()
+    page.facility.setCurrentIndex(page.facility.findData(other))
+    assert not page.pending_changes and page.change_list.count() == 0
+    page.close()
+
+
+def test_queued_change_labels_refresh_from_reviewed_equipment(app, context):
+    from dataclasses import replace
+    page = page_for(context)
+    page.add_change()
+    equipment = context[0]
+    equipment.save(replace(equipment.get(context[5]), name='Renamed old breaker'))
+    equipment.save(replace(equipment.get(context[7]), name='Renamed new breaker'))
+    page.refresh()
+    assert 'Renamed old breaker' in page.change_list.item(0).text()
+    assert 'Renamed new breaker' in page.change_list.item(0).text()
+    page.calculate()
+    wait(app, page)
+    assert 'Renamed old breaker' in page.change_list.item(0).text()
+    page.close()

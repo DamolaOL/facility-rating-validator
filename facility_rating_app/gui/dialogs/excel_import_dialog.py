@@ -11,6 +11,8 @@ from PySide6.QtWidgets import (QWizard, QWizardPage, QVBoxLayout, QHBoxLayout, Q
 from facility_rating_app.services.excel_service import (ExcelService, FIELDS, ImportPlan,
     SheetData, auto_mapping, read_workbook, read_sheet)
 from facility_rating_app.services.equipment_service import EquipmentService
+from facility_rating_app.services.facility_service import FacilityService
+from facility_rating_app.models.import_identity import normalized
 
 
 class ImportPage(QWizardPage):
@@ -24,13 +26,17 @@ class ImportPage(QWizardPage):
 
 
 class ExcelImportDialog(QWizard):
-    def __init__(self, equipment: EquipmentService, parent=None) -> None:
+    def __init__(self, equipment: EquipmentService, parent=None, *, allow_facility_creation: bool = True) -> None:
         super().__init__(parent)
         self.service = ExcelService(equipment)
         self.content: bytes | None = None
         self.sheet_data: SheetData | None = None
         self.plan: ImportPlan | None = None
         self.imported_ids: tuple[int, ...] = ()
+        self.assigned_ids: tuple[int, ...] = ()
+        self.facility_id: int | None = None
+        self.facility_service = FacilityService(equipment.factory)
+        self.allow_facility_creation = allow_facility_creation
         self.worker: OperationWorker | None = None
         self.pending_accept = False
         self.mapping: dict[str, QComboBox] = {}
@@ -46,7 +52,9 @@ class ExcelImportDialog(QWizard):
         self.setOption(QWizard.WizardOption.NoBackButtonOnStartPage)
         self.file_page = ImportPage("1. Select workbook", lambda: self.content is not None and not self.busy)
         layout = QVBoxLayout(self.file_page)
-        layout.addWidget(QLabel("Import equipment and supplied ratings. Matching Location + Equipment Category + Equipment Type records are skipped if identical; changes require review."))
+        identity_note = QLabel("Import equipment and supplied ratings. Match by Cascade ID or equipment number, then location/category/type/position/model. Identical records are skipped; changed or ambiguous matches require review.")
+        identity_note.setWordWrap(True)
+        layout.addWidget(identity_note)
         self.path = QLineEdit()
         self.path.setReadOnly(True)
         layout.addWidget(self.path)
@@ -62,7 +70,7 @@ class ExcelImportDialog(QWizard):
         self.header_row = QSpinBox()
         self.header_row.setRange(1, 1000000)
         self.rating_unit = QComboBox()
-        self.rating_unit.addItem("From report title", None)
+        self.rating_unit.addItem("From report title (otherwise MVA)", None)
         self.rating_unit.addItem("A (amperes)", "A")
         self.rating_unit.addItem("MVA", "MVA")
         reload = QPushButton("Load preview")
@@ -71,7 +79,7 @@ class ExcelImportDialog(QWizard):
             bar.addWidget(widget)
         layout.addLayout(bar)
         unit_bar = QHBoxLayout()
-        unit_bar.addWidget(QLabel("Utility report rating unit (required if absent from title)"))
+        unit_bar.addWidget(QLabel("Utility report rating unit (defaults to MVA if unlabelled)"))
         unit_bar.addWidget(self.rating_unit)
         layout.addLayout(unit_bar)
         self.preview = QTableWidget()
@@ -92,14 +100,33 @@ class ExcelImportDialog(QWizard):
         scroll.setWidget(self.mapping_widget)
         layout.addWidget(scroll)
         self.addPage(self.mapping_page)
-        self.review_page = ImportPage("4. Validate and confirm", lambda: bool(self.plan and not self.plan.errors and self.confirm.isChecked() and not self.busy))
+        self.review_page = ImportPage("4. Validate and confirm", lambda: bool(self.plan and not self.plan.errors and self.confirm.isChecked() and not self.busy and self.facility_ready()))
         layout = QVBoxLayout(self.review_page)
         self.report = QTextEdit()
         self.report.setReadOnly(True)
         layout.addWidget(self.report)
-        self.confirm = QCheckBox("I have reviewed the validation results and confirm inserting these new equipment records.")
+        self.facility_options = QWidget()
+        facility_form = QFormLayout(self.facility_options)
+        self.create_facility = QCheckBox('Create or update a facility and assign every equipment record in this import')
+        self.facility_name = QLineEdit()
+        self.substation = QLineEdit()
+        self.facility_action = QComboBox()
+        facility_form.addRow(self.create_facility)
+        facility_form.addRow('Facility name', self.facility_name)
+        facility_form.addRow('Substation (optional)', self.substation)
+        facility_form.addRow('Action', self.facility_action)
+        note = QLabel('Replacing assignments uses exactly the equipment in this import, including matched existing records. Equipment and saved calculation history are retained.')
+        note.setWordWrap(True)
+        facility_form.addRow(note)
+        self.facility_options.setVisible(allow_facility_creation)
+        layout.addWidget(self.facility_options)
+        self.confirm = QCheckBox("I have reviewed the equipment and facility changes and confirm this import.")
         self.confirm.toggled.connect(self.review_page.completeChanged)
         layout.addWidget(self.confirm)
+        self.create_facility.toggled.connect(self.facility_edited)
+        self.facility_name.textChanged.connect(self.facility_edited)
+        self.substation.textChanged.connect(self.facility_edited)
+        self.facility_action.currentIndexChanged.connect(self.facility_action_changed)
         self.addPage(self.review_page)
         self.progress_bars: list[QProgressBar] = []
         self.status_labels: list[QLabel] = []
@@ -233,22 +260,79 @@ class ExcelImportDialog(QWizard):
 
     def show_plan(self, plan: ImportPlan) -> None:
         self.plan = plan
+        try:
+            reviewed = self.facility_service.list_for_review()
+            self.review_facilities = [item.facility for item in reviewed]
+            self.review_targets = {item.facility.id: item for item in reviewed}
+        except ValueError as exc:
+            self.plan = None
+            self.set_status(str(exc))
+            return
+        self.facility_action.blockSignals(True)
+        self.facility_action.clear()
+        self.facility_action.addItem('Choose an action…', None)
+        self.facility_action.addItem('Create a new facility', 'new')
+        self.facility_action.addItem('Create a separate facility, even if the name exists', 'separate')
+        for facility in self.review_facilities:
+            self.facility_action.addItem(f'Replace assignments: {facility.name} [#{facility.id}]', facility.id)
+        self.facility_action.blockSignals(False)
+        self.facility_name.setText(plan.facility_name or '')
+        self.substation.clear()
+        self.create_facility.setChecked(self.allow_facility_creation and bool(plan.facility_name))
+        matches = any(normalized(f.name) == normalized(plan.facility_name) for f in self.review_facilities)
+        self.facility_action.setCurrentIndex(0 if matches else 1)
+        self.facility_action_changed()
         lines = [f"{len(plan.equipment)} equipment records; {sum(len(item.ratings) for item in plan.equipment)} supplied rating values.",
                  f"{len(plan.skipped)} existing records skipped; {len(plan.errors)} errors; {len(plan.warnings)} warnings.",
-                 "Repeat-import matching requires Location, Equipment Category and Equipment Type. Missing identity fields cannot be matched automatically."]
+                 "Repeat imports use Cascade ID or equipment number; otherwise location/category/type plus position/model. Ambiguous matches require review."]
         lines.extend(plan.errors)
         lines.extend(plan.warnings)
         self.report.setPlainText("\n".join(lines))
         self.set_status("Fix errors using Back, or confirm to import." if plan.errors else "Validation complete. Review and confirm.")
 
     def accept(self) -> None:
-        if self.currentId() != 3 or self.busy or not self.plan or self.plan.errors or not self.confirm.isChecked():
+        if self.currentId() != 3 or self.busy or not self.plan or self.plan.errors or not self.confirm.isChecked() or not self.facility_ready():
             return
         plan = self.plan
-        def inserted(ids: tuple[int, ...]) -> None:
+        def inserted(result) -> None:
+            ids, assigned = result
             self.imported_ids = ids
+            self.assigned_ids = assigned
             self.pending_accept = True
-        self.start_job(lambda: self.service.insert(plan), inserted)
+        if self.create_facility.isChecked():
+            action = self.facility_action.currentData()
+            target = self.review_targets.get(action)
+            name, substation = self.facility_name.text().strip(), self.substation.text().strip()
+            def facility_inserted(result):
+                self.imported_ids = result.created_ids
+                self.assigned_ids = result.equipment_ids
+                self.facility_id = result.facility_id
+                self.pending_accept = True
+            self.start_job(lambda: self.service.insert_facility(plan, name, substation, target=target,
+                                                               separate=action == 'separate'), facility_inserted)
+        else:
+            self.start_job(lambda: self.service.insert_with_assignments(plan), inserted)
+
+    def facility_ready(self):
+        return not self.create_facility.isChecked() or bool(self.facility_name.text().strip() and self.facility_action.currentData() is not None)
+
+    def facility_edited(self, *_):
+        self.confirm.setChecked(False)
+        self.setButtonText(QWizard.WizardButton.FinishButton, 'Import equipment and facility' if self.create_facility.isChecked() else 'Import equipment')
+        if self.facility_action.currentData() == 'new' and any(
+                normalized(f.name) == normalized(self.facility_name.text()) for f in getattr(self, 'review_facilities', ())):
+            self.facility_action.setCurrentIndex(0)
+        self.review_page.completeChanged.emit()
+
+    def facility_action_changed(self, *_):
+        action = self.facility_action.currentData()
+        target = next((f for f in getattr(self, 'review_facilities', ()) if f.id == action), None)
+        self.facility_name.setReadOnly(target is not None)
+        self.substation.setReadOnly(target is not None)
+        if target:
+            self.facility_name.setText(target.name)
+            self.substation.setText(target.substation)
+        self.facility_edited()
 
     def reject(self) -> None:
         if not self.busy:

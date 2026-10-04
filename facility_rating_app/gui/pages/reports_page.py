@@ -19,7 +19,7 @@ class ReportsPage(AsyncPage):
         layout.addWidget(title)
         bar = QHBoxLayout()
         self.kind, self.source = QComboBox(), QComboBox()
-        self.kind.addItems(['Calculation results', 'Facility rating table', 'Final facility rating format', 'Facility equipment', 'Scenario comparison'])
+        self.kind.addItems(['Calculation results', 'Facility rating table', 'Final facility rating format', 'Facility equipment', 'Equipment rating matrix', 'Scenario comparison'])
         load = QPushButton('Load report')
         refresh = QPushButton('Refresh history')
         for widget in (self.kind, self.source, load, refresh):
@@ -98,6 +98,8 @@ class ReportsPage(AsyncPage):
         self.report = report
         self.metadata.setText(' · '.join(f'{key}: {value if value is not None else "Not applicable"}' for key, value in report.metadata if key not in {'Disclaimer', 'Insights', 'Notes'}))
         configure_table(self.table, list(report.headers))
+        for column, header in enumerate(report.headers):
+            self.table.setColumnHidden(column, header == 'Source Metadata')
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         populate(self.table, [(index, list(row)) for index, row in enumerate(report.rows)])
         for column, header in enumerate(report.headers):

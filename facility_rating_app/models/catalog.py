@@ -19,6 +19,7 @@ class EquipmentData:
     installation_date: date | None = None
     ratings: tuple[RatingValue, ...] = ()
     id: int | None = None
+    # Legacy programmatic callers use amps; user entry/import boundaries default to MVA.
     rating_unit: str = "A"
     max_ratio: str | None = None
     tap_ratio: str | None = None
@@ -28,12 +29,15 @@ class EquipmentData:
     matrix_profile: str = "legacy"
     category: str | None = None
     location: str | None = None
+    position: str | None = None
+    cascade_id: str | None = None
+    source_metadata: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
 class FacilityData:
     name: str
-    substation: str
+    substation: str = ''
     voltage: Decimal | None = None
     code: str | None = None
     description: str | None = None

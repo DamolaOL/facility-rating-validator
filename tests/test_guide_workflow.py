@@ -98,8 +98,8 @@ def test_category_report_with_seasonal_headers_and_explicit_units(context, unit)
         if cell.value:
             cell.value = cell.value.replace('130F', '95F (Summer)').replace('125F', '60F (Light Load)')
     source = content(book)
-    with pytest.raises(ValueError, match='Select'):
-        read_sheet(source, sheet.title)
+    default_data = read_sheet(source, sheet.title)
+    assert default_data.rows[0][default_data.headers.index('Rating Unit')] == 'MVA'
     data = read_sheet(source, sheet.title, rating_unit=unit)
     service = ExcelService(context[0])
     plan = service.validate(data, auto_mapping(data))
@@ -169,7 +169,7 @@ def test_wide_import_rejects_ambiguous_sources(context, problem):
     elif problem == 'duplicate':
         sheet['I4'] = sheet['H4'].value
     elif problem == 'unit':
-        sheet['A1'] = 'Unlabelled ratings'
+        sheet['A1'] = 'Ratings (MVA) and (A)'
     else:
         sheet['H4'] = 'Unknown duration'
     with pytest.raises(ValueError):
@@ -198,7 +198,7 @@ def test_relay_generation_uses_supplied_rules(context):
     assert len(thermal.ratings) == 304
     assert thermal.rating_unit == 'MVA'
     assert thermal.ratings[0].rating_value == Decimal('478')
-    assert len({r.rating_value for r in thermal.ratings}) == 1
+    assert {r.rating_value for r in thermal.ratings} == {Decimal(478)}
     trip = relay_ratings(EquipmentData('Trip', 'RelayTrip', voltage=Decimal(138), relay_mva=Decimal(500)))
     assert all(r.rating_value == 500 for r in trip.ratings)
     assert equipment.get(equipment.save(trip)).relay_mva == 500

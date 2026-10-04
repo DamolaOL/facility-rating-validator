@@ -235,9 +235,10 @@ def test_imported_ratings_flow_through_facility_calculation_and_history(service,
     ids = service.insert(service.validate(data, auto_mapping(data)))
     factory = service.equipment.factory
     facility = FacilityService(factory).save(FacilityData('Facility', 'Station', equipment_ids=ids))
-    calculations = CalculationService(factory, RatingEngine(temperatures=(D(90),), conditions=('NORMAL', 'LTE')))
+    calculations = CalculationService(factory, RatingEngine(temperatures=(D(90),), conditions=('NORMAL', 'LTE'), rating_unit='MVA'))
     run = calculations.calculate(facility)
     normal, lte = run.results
+    assert normal.rating_unit == 'MVA'
     assert normal.facility_rating == 0
     assert {ref.id for ref in normal.limiting_equipment} == set(ids)
     assert lte.facility_rating is None

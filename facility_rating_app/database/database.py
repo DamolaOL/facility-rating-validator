@@ -34,6 +34,8 @@ def create_sqlite_engine(path: Path | str) -> Engine:
 def initialize_database(engine: Engine) -> None:
     """Create missing tables, including additive equipment specification profiles."""
     Base.metadata.create_all(engine)
+    from facility_rating_app.database.migrations import optional_substation
+    optional_substation(engine)
 
 
 def session_factory(engine: Engine) -> sessionmaker[Session]:

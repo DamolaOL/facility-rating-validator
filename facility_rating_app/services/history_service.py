@@ -22,8 +22,11 @@ class HistoryService:
             entries = []
             for row in rows:
                 snapshot = row.snapshot if isinstance(row.snapshot, dict) else {}
+                changes = snapshot.get('changes')
+                note = (f"{len(changes)} scenario changes" if isinstance(changes, list) else
+                        f"Replacement #{snapshot.get('old_id')} → #{snapshot.get('replacement_id')}")
                 entries.append(self._entry(row.id, snapshot.get('current', {}), row.created_at, row.status,
-                    f"Replacement #{snapshot.get('old_id')} → #{snapshot.get('replacement_id')}"))
+                    note))
             return tuple(entries)
 
     @staticmethod

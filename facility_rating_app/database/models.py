@@ -111,19 +111,20 @@ class Facility(Timestamps, Base):
     __tablename__ = "facility"
     __table_args__ = (
         CheckConstraint("length(trim(facility_name)) > 0"),
-        CheckConstraint("length(trim(substation_name)) > 0"),
         CheckConstraint("voltage_level IS NULL OR voltage_level >= 0"),
     )
     id: Mapped[int] = mapped_column(primary_key=True)
     facility_name: Mapped[str] = mapped_column(String(200), index=True)
     facility_code: Mapped[str | None] = mapped_column(String(100), unique=True)
-    substation_name: Mapped[str] = mapped_column(String(200), index=True)
+    substation_name: Mapped[str] = mapped_column(String(200), index=True, default='')
     voltage_level: Mapped[Decimal | None] = mapped_column(ValidatedNumeric(14, 4))
     description: Mapped[str | None] = mapped_column(Text)
     equipment_links: Mapped[list["FacilityEquipment"]] = relationship(back_populates="facility", cascade="all, delete-orphan")
 
     @validates("facility_name", "substation_name", "facility_code")
     def validate_text(self, key: str, value: object) -> str | None:
+        if key == 'substation_name' and (value is None or isinstance(value, str) and not value.strip()):
+            return ''
         if key == "facility_code" and value is None:
             return None
         return required_text(value, key)

@@ -33,6 +33,11 @@ def decode_inputs(snapshot: dict) -> CalculationInput:
     equipment = []
     for stored in snapshot["equipment"]:
         item = dict(stored)
+        item.pop('relay_ld_mva', None)  # Read snapshots from the previous local build.
+        item.setdefault("rating_unit", "A")  # Historical snapshots predate explicit units.
+        from facility_rating_app.models.source_metadata import metadata_pairs
+        if 'source_metadata' in item:
+            item['source_metadata'] = metadata_pairs(item['source_metadata'])
         for field in ("voltage", "capacity"):
             item[field] = Decimal(item[field]) if item[field] is not None else None
         for field in ("rating_factor", "relay_mva"):

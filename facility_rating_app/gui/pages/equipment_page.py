@@ -134,6 +134,8 @@ class EquipmentPage(QWidget):
         if dialog.exec() == QDialog.DialogCode.Accepted:
             self.refresh()
             self.message.setText(f"Imported {len(dialog.imported_ids)} equipment records successfully.")
+            if dialog.facility_id is not None:
+                self.message.setText(f'Imported {len(dialog.imported_ids)} new records and assigned {len(dialog.assigned_ids)} equipment records to facility #{dialog.facility_id}. Open Facilities to view it.')
 
     def export_excel(self, checked: bool = False, *, template: bool = False) -> None:
         directory = self.preferences.current.export_directory if self.preferences else ''

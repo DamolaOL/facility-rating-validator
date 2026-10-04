@@ -10,9 +10,15 @@ from facility_rating_app.services.common import transaction, ServiceError
 
 
 def equipment_data(item: Equipment) -> EquipmentData:
-    if item.profile and (not isinstance(item.profile.values, dict) or set(item.profile.values) - set(PROFILE_FIELDS)):
+    if item.profile and (not isinstance(item.profile.values, dict) or set(item.profile.values) - (set(PROFILE_FIELDS) | {'relay_ld_mva'})):
         raise ServiceError(f"Equipment #{item.id} has an invalid specification profile.")
     profile = dict(item.profile.values) if item.profile else {}
+    # Retire the optional LD generation setting without changing stored ratings.
+    profile.pop('relay_ld_mva', None)
+    profile.setdefault("rating_unit", "A")  # Existing amp-only records retain their meaning.
+    from facility_rating_app.models.source_metadata import metadata_pairs
+    if 'source_metadata' in profile:
+        profile['source_metadata'] = metadata_pairs(profile['source_metadata'])
     for field in ("rating_factor", "relay_mva"):
         if profile.get(field) is not None:
             profile[field] = finite_decimal(profile[field], field, nonnegative=True)
@@ -72,18 +78,22 @@ class EquipmentService:
 
     def import_many(self, items: tuple[EquipmentData, ...]) -> tuple[int, ...]:
         """Recheck identity in the write transaction, including skipped records."""
+        with transaction(self.factory) as session:
+            created, _ = self.import_in_session(session, items)
+            return created
+
+    def import_in_session(self, session: Session, items: tuple[EquipmentData, ...]) -> tuple[tuple[int, ...], tuple[int, ...]]:
         from facility_rating_app.models.import_identity import classify_import
+        from sqlalchemy import text
         if not items or any(item.id is not None for item in items):
             raise ServiceError("Import must contain new equipment records only.")
-        with transaction(self.factory) as session:
-            # Acquire SQLite's writer lock without changing any row, before reading matches.
-            from sqlalchemy import text
-            session.execute(text("UPDATE equipment SET id = id WHERE 0"))
-            existing = [equipment_data(item) for item in EquipmentRepository(session).list_equipment()]
-            new, _, errors = classify_import(items, existing)
-            if errors:
-                raise ServiceError("\n".join(errors))
-            return tuple(self._save(session, item) for item in new)
+        session.execute(text("UPDATE equipment SET id = id WHERE 0"))
+        existing = [equipment_data(item) for item in EquipmentRepository(session).list_equipment()]
+        new, skipped, errors = classify_import(items, existing)
+        if errors:
+            raise ServiceError("\n".join(errors))
+        created = tuple(self._save(session, item) for item in new)
+        return created, created + tuple(item.id for item in skipped)
 
     def existing_codes(self) -> set[str]:
         with transaction(self.factory) as session:

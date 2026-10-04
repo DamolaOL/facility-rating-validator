@@ -7,7 +7,7 @@ from facility_rating_app.config.constants import DEFAULT_TEMPERATURES, GUIDE_CON
 from facility_rating_app.models.catalog import EquipmentData
 from facility_rating_app.models.rating import EquipmentMatrix, EquipmentReference, RatingValue, finite_decimal, required_text
 
-PROFILE_FIELDS = ("rating_unit", "max_ratio", "tap_ratio", "rating_factor", "conductor_type", "relay_mva", "matrix_profile", "category", "location")
+PROFILE_FIELDS = ("rating_unit", "max_ratio", "tap_ratio", "rating_factor", "conductor_type", "relay_mva", "matrix_profile", "category", "location", "position", "cascade_id", "source_metadata")
 
 
 def equipment_kind(value: str) -> str:
@@ -31,6 +31,11 @@ def ratio(value: str | None) -> str | None:
 
 
 def validate_profile(item: EquipmentData, require_specs: bool = False) -> None:
+    from facility_rating_app.models.source_metadata import metadata_pairs
+    metadata_pairs(item.source_metadata)
+    for field in ('position', 'cascade_id'):
+        if getattr(item, field) is not None:
+            required_text(getattr(item, field), field)
     if item.rating_unit not in ("A", "MVA"):
         raise ValueError("Rating unit must be A or MVA.")
     if item.matrix_profile not in ("legacy", "guide"):
@@ -69,7 +74,9 @@ def normalize_profile(item: EquipmentData) -> EquipmentData:
     validate_profile(item)
     fields = {key: None if getattr(item, key) is None else finite_decimal(getattr(item, key), key, nonnegative=True)
               for key in ("voltage", "capacity", "rating_factor", "relay_mva")}
-    return replace(item, **fields, max_ratio=ratio(item.max_ratio), tap_ratio=ratio(item.tap_ratio))
+    from facility_rating_app.models.source_metadata import metadata_pairs
+    return replace(item, **fields, max_ratio=ratio(item.max_ratio), tap_ratio=ratio(item.tap_ratio),
+                   source_metadata=metadata_pairs(item.source_metadata))
 
 
 def _conversion_factor(voltage: object) -> Decimal:

@@ -31,6 +31,7 @@ jobs:
       - run: python -m pytest -q
         env:
           QT_QPA_PLATFORM: offscreen
+          QT_STYLE_OVERRIDE: Fusion
       - run: python scripts/build.py
       - uses: actions/upload-artifact@v4
         with:

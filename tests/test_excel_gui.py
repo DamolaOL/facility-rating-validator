@@ -117,6 +117,7 @@ def test_facility_import_returns_new_equipment_selected(app, services, monkeypat
     dialog.fields['name'].setText('Pending')
     def imported(child):
         child.imported_ids = equipment.insert_many((EquipmentData('Imported', 'Bus'),))
+        child.assigned_ids = child.imported_ids
         return QDialog.DialogCode.Accepted
     monkeypatch.setattr(ExcelImportDialog, 'exec', imported)
     dialog.import_equipment()
@@ -231,3 +232,55 @@ def test_repeat_import_wizard_accepts_all_skipped(app, services, tmp_path):
     assert wizard.imported_ids == ()
     assert len(equipment.list_equipment()) == 1
     wizard.close()
+
+
+def test_report_wizard_creates_and_reuses_facility_after_explicit_confirmation(app, services, tmp_path):
+    from test_replica_import import workbook
+    equipment, facilities = services
+    path = tmp_path / 'report.xlsx'
+    book = workbook()
+    book.save(path)
+    book.close()
+    def reviewed():
+        wizard = ExcelImportDialog(equipment)
+        wizard.show()
+        wizard.load_file(str(path))
+        wait(app, wizard)
+        wizard.next()
+        wizard.load_preview()
+        wait(app, wizard)
+        wizard.next()
+        wizard.next()
+        wait(app, wizard)
+        return wizard
+    wizard = reviewed()
+    assert wizard.create_facility.isChecked()
+    assert wizard.facility_name.text() == 'Test facility'
+    assert wizard.substation.text() == ''
+    wizard.accept()
+    assert not facilities.list_facilities() and not equipment.list_equipment()
+    wizard.confirm.setChecked(True)
+    wizard.facility_name.setText('Edited name')
+    assert not wizard.confirm.isChecked()
+    wizard.facility_name.setText('Test facility')
+    wizard.confirm.setChecked(True)
+    wizard.accept()
+    wait(app, wizard)
+    facility = facilities.get(wizard.facility_id)
+    assert facility.substation == '' and len(facility.equipment_ids) == 3
+    wizard.close()
+    again = reviewed()
+    assert again.facility_action.currentData() is None
+    again.confirm.setChecked(True)
+    assert not again.review_page.isComplete()
+    again.accept()
+    assert len(facilities.list_facilities()) == 1
+    again.facility_action.setCurrentIndex(again.facility_action.findData(facility.id))
+    assert not again.confirm.isChecked()
+    again.confirm.setChecked(True)
+    again.accept()
+    wait(app, again)
+    assert again.facility_id == facility.id
+    assert not again.imported_ids and len(again.assigned_ids) == 3
+    assert len(equipment.list_equipment()) == 3
+    again.close()

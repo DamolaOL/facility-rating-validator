@@ -10,7 +10,10 @@ def validate_saved_run(run: CalculationRun) -> None:
     facility = run.inputs.facility
     record_id(facility.id)
     required_text(facility.name, "Facility name")
-    required_text(facility.substation, "Substation")
+    if not isinstance(facility.substation, str):
+        raise ValueError('Substation must be text or blank.')
+    if facility.substation:
+        required_text(facility.substation, 'Substation')
     if facility.voltage is not None:
         finite_decimal(facility.voltage, "Voltage", nonnegative=True)
     temperatures = tuple(finite_decimal(t, "Temperature") for t in run.temperatures)

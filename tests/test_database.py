@@ -92,7 +92,7 @@ def test_lossy_or_invalid_numeric_storage_rejected(field, value) -> None:
 @pytest.mark.parametrize("model,field,value", [
     (Equipment, "equipment_name", "\t"), (Equipment, "equipment_type", "\n"),
     (Equipment, "equipment_code", " CB-01 "), (Equipment, "rating_unit", "kA"),
-    (Facility, "facility_name", ""), (Facility, "substation_name", "\n"),
+    (Facility, "facility_name", ""), (Facility, "substation_name", 123),
     (Facility, "facility_code", " "), (EquipmentRating, "condition", "NORMAL "),
 ])
 def test_text_validation(model, field, value) -> None:

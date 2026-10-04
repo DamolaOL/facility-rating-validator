@@ -1,5 +1,7 @@
 """Value-only Excel exchange. Validation is read-only; insertion is one transaction."""
 from dataclasses import dataclass
+import json
+from facility_rating_app.models.source_metadata import parse_metadata, source_text
 from facility_rating_app.models.import_identity import classify_import, normalized
 from datetime import date, datetime
 from io import BytesIO
@@ -10,7 +12,11 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill
 
 from facility_rating_app.database.types import storage_decimal
-from facility_rating_app.models.catalog import EquipmentData
+from facility_rating_app.models.catalog import EquipmentData, FacilityData
+from facility_rating_app.services.facility_service import FacilityService, ReviewedFacility, facility_data
+from facility_rating_app.services.common import transaction
+from facility_rating_app.database.repositories.facility_repository import FacilityRepository
+from dataclasses import replace
 from facility_rating_app.models.rating import RatingValue, finite_decimal, required_text
 from facility_rating_app.services.equipment_service import EquipmentService
 from facility_rating_app.services.export_utils import atomic_output, excel_value
@@ -26,6 +32,7 @@ FIELDS = {
     "rating_unit": "Rating Unit", "max_ratio": "Max Ratio", "tap_ratio": "Tap Ratio",
     "rating_factor": "Rating Factor", "conductor_type": "Conductor Type", "relay_mva": "Relay MVA",
     "matrix_profile": "Matrix Profile", "category": "Equipment Category", "location": "Location",
+    "position": "Position", "cascade_id": "Cascade Equip Id", "source_metadata": "Source Metadata",
 }
 CONDITIONS = ("NORMAL", "LTE", "STE", "LOAD_DUMP")
 
@@ -36,6 +43,7 @@ class SheetData:
     rows: tuple[tuple[object, ...], ...]
     first_row: int
     source_rows: tuple[int, ...] = ()
+    facility_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -50,6 +58,14 @@ class ImportPlan:
     warnings: tuple[str, ...]
     skipped: tuple[EquipmentData, ...] = ()
     source: tuple[EquipmentData, ...] = ()
+    facility_name: str | None = None
+
+
+@dataclass(frozen=True)
+class FacilityImportResult:
+    created_ids: tuple[int, ...]
+    equipment_ids: tuple[int, ...]
+    facility_id: int
 
 
 def blank(value: object) -> bool:
@@ -82,8 +98,8 @@ def read_sheet(content: bytes, name: str, header_row: int = 1, rating_unit: str 
         # The guide has two header rows. Normalize it before the existing mapping/validation steps.
         wide = wide_rows(sheet, rating_unit)
         if wide is not None:
-            headers, values, sources = wide
-            return SheetData(headers, values, sources[0] if sources else 5, sources)
+            headers, values, sources, facility_name = wide
+            return SheetData(headers, values, sources[0] if sources else 5, sources, facility_name)
         rows = list(sheet.iter_rows(min_row=header_row))
         if not rows:
             raise ValueError("The selected sheet is empty.")
@@ -148,9 +164,10 @@ class ExcelService:
                     if isinstance(value, InvalidCell):
                         raise ValueError(f"{FIELDS.get(key, key)}: {value.message}")
                 metadata = {}
-                for key in ("name", "code", "equipment_type", "manufacturer", "model", "description", "key", "category", "location"):
+                for key in ("name", "code", "equipment_type", "manufacturer", "model", "description", "key", "category", "location", "position", "cascade_id"):
                     value = values.get(key)
-                    metadata[key] = None if blank(value) else str(value).strip()
+                    metadata[key] = None if blank(value) else source_text(value)
+                metadata['source_metadata'] = () if blank(values.get('source_metadata')) else parse_metadata(values['source_metadata'])
                 for key in ("voltage", "capacity"):
                     value = values.get(key)
                     metadata[key] = None if blank(value) else storage_decimal(finite_decimal(value, key, nonnegative=True), 14, 4)
@@ -167,8 +184,11 @@ class ExcelService:
                 metadata["installation_date"] = (None if blank(value) else value.date() if isinstance(value, datetime)
                     else value if isinstance(value, date) else date.fromisoformat(str(value).strip()))
                 identity = tuple(normalized(metadata[k]) for k in ("location", "category", "equipment_type"))
+                if metadata['position']:
+                    identity += (normalized(metadata['position']), normalized(metadata['model']))
                 group_key = ("key", metadata["key"]) if metadata["key"] else (("code", metadata["code"]) if metadata["code"] else
-                    (("identity", *identity) if all(identity) else ("name", metadata["name"], metadata["equipment_type"])))
+                    (("cascade", metadata['cascade_id']) if metadata['cascade_id'] else
+                     (("identity", *identity) if all(identity[:3]) else ("name", metadata["name"], metadata["equipment_type"]))))
                 group = groups.setdefault(group_key, {"metadata": metadata.copy(), "ratings": [], "temps": set(), "row": row_number})
                 for key, value in metadata.items():
                     previous = group["metadata"][key]
@@ -199,9 +219,9 @@ class ExcelService:
         for group in groups.values():
             metadata = group["metadata"].copy()
             metadata.pop("key")
-            # Apply legacy defaults after merging repeated rows, not before inheriting
+            # Apply defaults after merging repeated rows, not before inheriting
             # a group's explicitly supplied unit/profile.
-            metadata["rating_unit"] = metadata["rating_unit"] or "A"
+            metadata["rating_unit"] = metadata["rating_unit"] or "MVA"
             metadata["matrix_profile"] = metadata["matrix_profile"] or "legacy"
             if not metadata["name"] or not metadata["equipment_type"]:
                 errors.append(f"Row {group['row']}: Equipment Name and Equipment Type are required.")
@@ -215,12 +235,51 @@ class ExcelService:
             errors.append("No equipment rows were found.")
         new, skipped, conflicts = classify_import(items, self.equipment.list_equipment())
         errors.extend(conflicts)
-        return ImportPlan(new, tuple(errors), tuple(warnings), skipped, tuple(items))
+        return ImportPlan(new, tuple(errors), tuple(warnings), skipped, tuple(items), sheet.facility_name)
+
+    def insert_facility(self, plan: ImportPlan, name: str, substation: str = '', *,
+                       target: ReviewedFacility | None = None, separate: bool = False) -> FacilityImportResult:
+        """Commit equipment and reviewed facility assignments in one transaction."""
+        if plan.errors or not (plan.equipment or plan.skipped):
+            raise ValueError('Resolve validation errors before importing.')
+        if not isinstance(separate, bool) or target is not None and not isinstance(target, ReviewedFacility):
+            raise ValueError('Choose a valid reviewed facility or a new-facility action.')
+        if target is not None and separate:
+            raise ValueError('Choose either an existing facility or a separate new facility, not both.')
+        if not isinstance(substation, str):
+            raise ValueError('Substation must be text or blank.')
+        name = required_text(name, 'Facility name')
+        source = plan.source or plan.equipment
+        with transaction(self.equipment.factory) as session:
+            created, assigned = self.equipment.import_in_session(session, source)
+            repository = FacilityRepository(session)
+            if target is not None:
+                record = repository.get(target.facility.id)
+                current = facility_data(record)
+                reviewed = target.facility
+                if (record.created_at != target.created_at or record.updated_at != target.updated_at or
+                        replace(current, equipment_ids=tuple(sorted(current.equipment_ids))) != replace(reviewed, equipment_ids=tuple(sorted(reviewed.equipment_ids)))):
+                    raise ValueError('Facility changed during review. Reload the import review and confirm again.')
+                if name != current.name:
+                    raise ValueError('The facility name must match the selected existing facility.')
+                data = replace(current, equipment_ids=assigned)
+            else:
+                if not separate and any(normalized(f.facility_name) == normalized(name) for f in repository.list_facilities()):
+                    raise ValueError('A facility with this name already exists. Choose it to replace assignments or explicitly create a separate facility.')
+                voltages = {item.voltage for item in source}
+                voltage = next(iter(voltages)) if len(voltages) == 1 else None
+                data = FacilityData(name, substation, voltage=voltage, equipment_ids=assigned)
+            identifier = FacilityService.save_in_session(session, data)
+            return FacilityImportResult(created, assigned, identifier)
 
     def insert(self, plan: ImportPlan) -> tuple[int, ...]:
+        return self.insert_with_assignments(plan)[0]
+
+    def insert_with_assignments(self, plan: ImportPlan) -> tuple[tuple[int, ...], tuple[int, ...]]:
         if plan.errors or not (plan.equipment or plan.skipped):
             raise ValueError("Resolve validation errors before importing.")
-        return self.equipment.import_many(plan.source or plan.equipment)
+        with transaction(self.equipment.factory) as session:
+            return self.equipment.import_in_session(session, plan.source or plan.equipment)
 
     def export(self, path: str, records: list[EquipmentData] | None = None) -> None:
         """None produces the blank application template; [] exports an empty catalog."""
@@ -233,6 +292,7 @@ class ExcelService:
             ratings = {(r.temperature_f, r.condition): r.rating_value for r in item.ratings}
             for temp in temperatures:
                 row = {label: getattr(item, key, None) for key, label in FIELDS.items()}
+                row['Source Metadata'] = json.dumps(item.source_metadata)
                 row["Equipment Key"] = f"equipment-{index + 1}"
                 row["Temperature"] = temp
                 for condition in (*CONDITIONS, *custom):
@@ -267,13 +327,13 @@ class ExcelService:
         sheet.auto_filter.ref = sheet.dimensions
         notes = book.create_sheet("Instructions")
         for text in ["Equipment import template — supplied ratings only", "Name and Type are required. Codes are optional and unique.",
-                     "One row per equipment and temperature (°F); Rating Unit is A or MVA. Capacity remains A; voltage is kV.",
+                     "One row per equipment and temperature (°F); Rating Unit is A or MVA, defaulting to MVA when blank. Capacity remains A; voltage is kV.",
                      "Matrix Profile is legacy (four conditions) or guide (eight day/night conditions).",
-                     "Repeat metadata. Grouping: Equipment Key, else code, else complete Location + Category + Type, else name + type.",
+                     "Repeat metadata. Grouping: Equipment Key, code, Cascade ID, location/category/type/position/model, then name + type.",
                      "Enter codes as text to preserve leading zeroes. Optional metadata may be left blank.",
                      "Blank ratings remain missing; zero is a valid rating. No formulas are calculated.",
                      "Dates: YYYY-MM-DD. Save formulas as values before importing.",
-                     "Imports match Location + Equipment Category + Equipment Type. Identical records are skipped; changed or ambiguous matches block import.",
+                     "Imports match Cascade ID or code, then location/category/type/position/model. Identical records are skipped; changed or ambiguous matches block import.",
                      "Standard conditions: Normal, LTE, STE, Load Dump. Extra conditions use Rating: CONDITION headers.",
                      "Values exceeding Excel's 15-digit precision are exported as exact decimal text."]:
             notes.append([text])

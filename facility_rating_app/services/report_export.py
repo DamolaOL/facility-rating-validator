@@ -54,6 +54,30 @@ def export_report(report: Report, path: str) -> None:
                     output.freeze_panes = 'A2'
                     output.auto_filter.ref = output.dimensions
                 summary.column_dimensions['B'].width = 100
+                if report.column_groups:
+                    sheet.title = 'Equipment Rating Matrix'
+                    sheet.insert_rows(1, 5)
+                    sheet['A1'] = 'Equipment rating report (MVA)'
+                    sheet['A3'] = 'Exported from saved calculation ' + str(dict(report.metadata).get('Calculation ID', ''))
+                    sheet['A5'] = str(dict(report.metadata).get('Facility', ''))
+                    sheet['A5'].data_type = 's'
+                    first_rating = next(i + 1 for i, group in enumerate(report.column_groups) if group)
+                    sheet.merge_cells(start_row=5, start_column=1, end_row=5, end_column=first_rating - 1)
+                    for column, group in enumerate(report.column_groups, 1):
+                        if report.headers[column - 1] == 'Source Metadata':
+                            sheet.column_dimensions[sheet.cell(6, column).column_letter].hidden = True
+                        if group:
+                            sheet.cell(5, column, group)
+                            sheet.cell(6, column, report.headers[column - 1][len(group) + 1:])
+                            sheet.column_dimensions[sheet.cell(6, column).column_letter].width = 17
+                        sheet.cell(5, column).font = Font(bold=True)
+                        sheet.cell(6, column).alignment = Alignment(wrap_text=True, vertical='center')
+                    sheet.row_dimensions[6].height = 48
+                    sheet.freeze_panes = sheet.cell(7, first_rating).coordinate
+                    sheet.auto_filter.ref = f'A6:{sheet.cell(6 + len(report.rows), len(report.headers)).coordinate}'
+                    sheet.sheet_view.showGridLines = False
+                    sheet.print_title_rows = '1:6'
+                    sheet.page_setup.orientation = 'landscape'
                 if report.title == 'Final facility rating format':
                     sheet.title = 'Final Facility Rating'
                     sheet.insert_rows(1, 2)

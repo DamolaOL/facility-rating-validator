@@ -52,6 +52,8 @@ def test_relay_form_generates_and_persists_guide_matrix(app, context):
 
 def test_changing_unit_converts_values_and_missing_voltage_is_rejected(app, context):
     dialog = EquipmentDialog(context[0])
+    assert dialog.unit.currentText() == 'MVA'
+    dialog.unit.setCurrentText('A')
     dialog.grid.item(0, 0).setText('1000')
     dialog.unit.setCurrentText('MVA')
     assert dialog.unit.currentText() == 'A'
@@ -127,8 +129,8 @@ def test_wide_workbook_wizard_imports_without_manual_column_mapping(app, context
     if explicit_unit:
         wizard.load_preview()
         wait()
-        assert wizard.sheet_data is None
-        assert 'Select' in wizard.status_labels[1].text()
+        assert wizard.sheet_data is not None
+        assert wizard.sheet_data.rows[0][wizard.sheet_data.headers.index('Rating Unit')] == 'MVA'
         wizard.rating_unit.setCurrentIndex(wizard.rating_unit.findData('MVA'))
     wizard.load_preview()
     wait()
@@ -162,6 +164,20 @@ def test_generated_replacement_does_not_inherit_retired_equipment_metadata(app, 
     assert replacement.installation_date is None
     assert replacement.description is None
     assert replacement.code is None
+    dialog.close()
+
+
+def test_edit_preserves_source_information(app, context):
+    original = EquipmentData('Position', 'Bus', position='BUS 1', cascade_id='001',
+                             source_metadata=(('Rating Standard', 'Standard A'), ('Sequence', '2')))
+    identifier = context[0].save(original)
+    dialog = EquipmentDialog(context[0], context[0].get(identifier))
+    dialog.fields['name'].setText('Updated display name')
+    dialog.save()
+    updated = context[0].get(identifier)
+    assert updated.name == 'Updated display name'
+    assert updated.source_metadata == original.source_metadata
+    assert updated.position == 'BUS 1' and updated.cascade_id == '001'
     dialog.close()
 
 

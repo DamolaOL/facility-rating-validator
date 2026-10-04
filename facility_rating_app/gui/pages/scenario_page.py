@@ -4,7 +4,7 @@ from collections.abc import Callable
 from PySide6.QtCore import Signal, Qt
 from PySide6.QtCharts import QChart
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel,
-    QComboBox, QPushButton, QTableWidget, QMessageBox, QDialog, QSplitter, QPlainTextEdit, QProgressBar, QGridLayout)
+    QComboBox, QPushButton, QTableWidget, QListWidget, QMessageBox, QDialog, QSplitter, QPlainTextEdit, QProgressBar, QGridLayout)
 from facility_rating_app.gui.operation_worker import OperationWorker
 from facility_rating_app.gui.widgets.common import configure_table, populate, make_searchable, selected_combo_id, rating_display
 from facility_rating_app.gui.widgets.scenario_chart import ScenarioChart
@@ -27,8 +27,10 @@ class ScenarioPage(QWidget):
         self.worker: OperationWorker | None = None
         self.applied_id: int | None = None
         self.archived_id: int | None = None
+        self.pending_changes = []
+        self.loaded_facility = None
         layout = QVBoxLayout(self)
-        title = QLabel("Replacement scenario analysis")
+        title = QLabel("Scenario analysis")
         title.setObjectName("pageTitle")
         layout.addWidget(title)
         self.controls = QWidget()
@@ -41,18 +43,27 @@ class ScenarioPage(QWidget):
             combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
             column.addWidget(combo)
             form.addLayout(column, 1)
+        self.operation = QComboBox()
+        self.operation.addItems(["Replace", "Remove"])
+        form.addWidget(self.operation)
         layout.addWidget(self.controls)
+        self.change_list = QListWidget()
+        self.change_list.setMaximumHeight(110)
+        layout.addWidget(QLabel("Scenario changes (add each change, then calculate)"))
+        layout.addWidget(self.change_list)
         self.actions = QWidget()
         actions = QGridLayout(self.actions)
+        self.queue_button = QPushButton("Add change")
+        self.remove_change_button = QPushButton("Remove selected change")
         self.calculate_button = QPushButton("Calculate scenario")
-        self.apply_button = QPushButton("Apply Replacement")
+        self.apply_button = QPushButton("Apply scenario")
         self.discard_button = QPushButton("Discard Scenario")
         self.add_button = QPushButton("Add equipment…")
         self.import_button = QPushButton("Import Excel…")
         self.save_button = QPushButton("Save scenario")
         self.spec_button = QPushButton("Find by specifications…")
         self.spec_button.clicked.connect(self.find_specifications)
-        for index, button in enumerate((self.spec_button, self.calculate_button, self.apply_button, self.discard_button, self.save_button, self.add_button, self.import_button)):
+        for index, button in enumerate((self.queue_button, self.remove_change_button, self.spec_button, self.calculate_button, self.apply_button, self.discard_button, self.save_button, self.add_button, self.import_button)):
             actions.addWidget(button, index // 4, index % 4)
         layout.addWidget(self.actions)
         self.condition = QComboBox()
@@ -92,7 +103,65 @@ class ScenarioPage(QWidget):
         self.add_button.clicked.connect(self.add_equipment)
         self.import_button.clicked.connect(self.import_equipment)
         self.save_button.clicked.connect(self.save_scenario)
+        self.operation.currentIndexChanged.connect(self.operation_changed)
+        self.queue_button.clicked.connect(self.add_change)
+        self.remove_change_button.clicked.connect(self.remove_change)
         self.invalidate()
+
+    def operation_changed(self):
+        removing = self.operation.currentText() == "Remove"
+        self.replacement.setEnabled(not removing)
+        self.spec_button.setEnabled(not removing)
+        self.invalidate()
+
+    def selected_change(self):
+        old = selected_combo_id(self.old)
+        new = selected_combo_id(self.replacement) if self.operation.currentText() == "Replace" else None
+        if old is None or (self.operation.currentText() == "Replace" and new is None):
+            raise ValueError("Select a facility, existing equipment and, for a replacement, unassigned replacement equipment.")
+        return old, new
+
+    def add_change(self):
+        if self.busy:
+            return
+        try:
+            old, new = self.selected_change()
+            if any(previous == old for previous, _ in self.pending_changes):
+                raise ValueError("This equipment already has a scenario change. Remove that change first.")
+            if new is not None and any(replacement == new for _, replacement in self.pending_changes):
+                raise ValueError("This replacement is already used by another change.")
+            self.pending_changes.append((old, new))
+            label = (f"Replace {self.old.currentText()} with {self.replacement.currentText()}" if new is not None
+                     else f"Remove {self.old.currentText()}")
+            self.change_list.addItem(label)
+            self.invalidate()
+            self.message.setText(f"{len(self.pending_changes)} changes queued. Add another change or calculate.")
+        except ValueError as exc:
+            self.message.setText(str(exc))
+
+    def remove_change(self):
+        if self.busy:
+            return
+        row = self.change_list.currentRow()
+        if row >= 0:
+            self.pending_changes.pop(row)
+            self.change_list.takeItem(row)
+            self.invalidate()
+
+    @staticmethod
+    def change_labels(requests, equipment):
+        def label(identifier):
+            item = equipment.get(identifier)
+            return (f"{item.code or item.name} — {item.equipment_type} [#{identifier}]"
+                    if item is not None else f"Unavailable equipment [#{identifier}]")
+        return [f"Replace {label(old)} with {label(new)}" if new is not None else f"Remove {label(old)}"
+                for old, new in requests]
+
+    def refresh_change_labels(self, equipment):
+        selected = self.change_list.currentRow()
+        self.change_list.clear()
+        self.change_list.addItems(self.change_labels(self.pending_changes, equipment))
+        self.change_list.setCurrentRow(selected)
 
     @property
     def busy(self) -> bool:
@@ -115,6 +184,10 @@ class ScenarioPage(QWidget):
         self.load_equipment()
 
     def load_equipment(self, *_: object) -> None:
+        if self.loaded_facility != self.facility.currentData():
+            self.pending_changes.clear()
+            self.change_list.clear()
+            self.loaded_facility = self.facility.currentData()
         self.invalidate()
         previous_old, previous_new = self.old.currentData(), self.replacement.currentData()
         self.old.clear()
@@ -123,7 +196,9 @@ class ScenarioPage(QWidget):
             return
         try:
             facility = self.facilities.get(self.facility.currentData())
-            for item in self.equipment.list_equipment():
+            items = self.equipment.list_equipment()
+            self.refresh_change_labels({item.id: item for item in items})
+            for item in items:
                 combo = self.old if item.id in facility.equipment_ids else self.replacement
                 combo.addItem(f"{item.code or item.name} — {item.equipment_type} [#{item.id}]", item.id)
             for combo, selected in ((self.old, previous_old), (self.replacement, previous_new)):
@@ -156,6 +231,8 @@ class ScenarioPage(QWidget):
 
     def discard(self) -> None:
         if not self.busy:
+            self.pending_changes.clear()
+            self.change_list.clear()
             self.invalidate()
             self.message.setText("Scenario discarded. Saved facility assignments are unchanged.")
 
@@ -190,21 +267,30 @@ class ScenarioPage(QWidget):
         self.save_button.setEnabled(self.scenario is not None and self.archived_id is None)
         if self.applied_id is not None:
             identifier, self.applied_id = self.applied_id, None
-            self.invalidate()
+            self.pending_changes.clear()
+            self.change_list.clear()
+            self.load_equipment()
             self.applied.emit(identifier)
 
     def calculate(self) -> None:
         if self.busy:
             return
-        identifiers = (self.facility.currentData(), selected_combo_id(self.old), selected_combo_id(self.replacement))
         self.invalidate()
-        if any(value is None for value in identifiers):
-            self.message.setText("Select a facility, existing equipment, and an unassigned replacement. Add or import equipment if needed.")
+        try:
+            facility_id = self.facility.currentData()
+            if facility_id is None:
+                raise ValueError("Select a facility first.")
+            requests = tuple(self.pending_changes) or (self.selected_change(),)
+        except ValueError as exc:
+            self.message.setText(str(exc))
             return
-        self.start_job(lambda: self.service.preview(*identifiers), self.show_scenario)
+        self.start_job(lambda: self.service.preview_changes(facility_id, requests), self.show_scenario)
 
     def show_scenario(self, scenario: Scenario) -> None:
         self.scenario = scenario
+        reviewed_equipment = {item.id: item for item in scenario.inputs.equipment}
+        reviewed_equipment.update({c.replacement.id: c.replacement for c in scenario.changes if c.replacement is not None})
+        self.refresh_change_labels(reviewed_equipment)
         unit = scenario.points[0].current.rating_unit
         self.table.setHorizontalHeaderLabels(["Temperature °F", "Condition", f"Current {unit}", f"Proposed {unit}",
                                              f"Difference {unit}", "% Change", "Current limiter", "Proposed limiter"])
@@ -243,13 +329,17 @@ class ScenarioPage(QWidget):
         if self.busy or self.scenario is None:
             return
         scenario = self.scenario
-        text = (f"Replace equipment #{scenario.old_id} with #{scenario.replacement.id} in {scenario.inputs.facility.name}?\n"
+        equipment = {item.id: item for item in scenario.inputs.equipment}
+        equipment.update({c.replacement.id: c.replacement for c in scenario.changes if c.replacement is not None})
+        requests = tuple((c.old_id, c.replacement.id if c.replacement is not None else None) for c in scenario.changes)
+        text = (f"Apply these changes to {scenario.inputs.facility.name}?\n"
+                + "\n".join(self.change_labels(requests, equipment)) + "\n" +
                 "This changes the saved assignment and saves before/after calculations. Existing history is preserved.")
-        if QMessageBox.question(self, "Apply Replacement", text, QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        if QMessageBox.question(self, "Apply scenario", text, QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                                 QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
             return
         def applied(run) -> None:
-            self.message.setText(f"Replacement applied. Calculation #{run.id} saved.")
+            self.message.setText(f"Scenario applied. Calculation #{run.id} saved.")
             self.applied_id = scenario.inputs.facility.id
         self.start_job(lambda: self.service.apply(scenario), applied)
 

@@ -16,12 +16,19 @@ The application supports the supplied utility export and replacement guide:
    automatically. Each equipment row expands to temperature rows for review.
    Position (or Equip Category) becomes the equipment name and Equip Type becomes its type.
    Seasonal temperature labels such as `95F (Summer)` are supported. If the title
-   omits rating units, select **A (amperes)** or **MVA** using the report's known units
-   before loading the preview. An explicit unit cannot contradict the title. Distinct
+   omits rating units, **MVA** is used by default. Select **A (amperes)** when the
+   unlabelled source contains amps. An explicit unit cannot contradict the title. Distinct
    source rows remain distinct even when their position names match. Validation
    identifies original source rows and temperatures; no data is saved until confirmation.
-2. Assign the imported records to a facility using the existing facility form.
-   Import does not create or overwrite facility assignments automatically.
+2. For a utility report with a facility heading, the import review preselects
+   **Create or update a facility** and fills in the facility name. Review or edit
+   the name; Substation is optional. Confirm to create the facility and attach
+   every imported or matched equipment record in the same transaction.
+   If the name already exists, explicitly choose to replace an existing facility's
+   equipment assignments or create a separate facility. Replacing assignments
+   preserves catalog equipment and saved calculation/scenario history.
+   Uncheck this option to import equipment only. Imports opened inside a facility
+   form select equipment for that form instead of creating another facility.
 3. In **Scenarios**, select an existing item and choose **Find by specifications…**.
    Breakers and line traps match voltage/current; CTs match voltage, maximum ratio,
    tap ratio and rating factor; conductors match voltage and type/size. All matches
@@ -29,12 +36,14 @@ The application supports the supplied utility export and replacement guide:
    ratings are excluded. Missing combinations require an approved repository import
    or manual entry; the application does not invent equipment rating curves.
 4. For RelayThermal, enter voltage (kV) and current (A). **Create replacement using
-   relay rule** generates MVA = A × kV × √3 / 1000 at every guide operating point.
+   relay rule** generates MVA = A × kV × √3 / 1000 at every guide operating point,
+   including LD. No separate LD input is required.
    For RelayTrip, enter the supplied MVA directly. Generated matrices have 304
    values; converted ratings are rounded to the nearest whole number. Creating a record does not apply it to
    the facility; calculate and review the replacement scenario first.
 5. **Add/Edit equipment** now includes CT/conductor/relay specifications, a matrix
-   unit selector, and legacy/guide condition profiles. Changing units converts
+   unit selector defaulting to MVA for new equipment, and eight day/night conditions.
+   The four legacy conditions are hidden in the editor; previously saved values remain preserved. Changing units converts
    entered matrix values using the entered positive voltage, rounded to the nearest whole
    number. The relay matrix button explicitly replaces the draft matrix using the
    entered relay specifications. A capacity edit alone does not regenerate ratings.
@@ -104,12 +113,28 @@ python main.py --db data/demo.sqlite3 --seed-demo --calculate 1
 3. Open **Equipment**. Search by name/code and combine type and voltage filters.
 4. Use **Add equipment**, or select a row and choose **Edit equipment**. The rating
    matrix tab accepts supplied values; a blank cell explicitly means missing data.
+   Select a rectangular range to copy with Cmd/Ctrl+C, or select a starting cell
+   and paste Excel values with Cmd/Ctrl+V. Right-click offers the same actions.
+   Paste follows the displayed temperature/condition order and current unit;
+   copy values without Excel headers. Blank pasted cells clear existing values.
+   Invalid numbers, negative/nonfinite values, uneven rows, and oversized ranges
+   are rejected without changing any cells. Cmd/Ctrl+Z undoes a paste as one edit.
+   Undo history applies to the current matrix; unit conversion or relay generation
+   starts a new history. Changes persist only when equipment is saved.
 5. Select a row and use **View details / ratings** for read-only inspection.
 6. **Delete equipment** asks for confirmation and refuses to delete assigned equipment.
-7. Open **Facilities**, choose **New facility**, enter its name and substation,
+7. Open **Facilities**, choose **New facility**, enter its name and optional substation,
    optionally enter voltage, and check multiple equipment records. Search preserves
    checked selections even when they are hidden by a filter. Save the facility.
 8. Select a facility and choose **Open / edit facility** to revise it or its equipment.
+9. Select a facility and choose **Delete facility…** to permanently remove it and
+   all its saved calculations, calculation results, and saved/applied scenarios.
+   Confirm **Yes** to proceed; **No** is the default. Equipment assignments are
+   removed, but equipment and ratings remain in the catalog. Other facilities and
+   their history are unaffected. Wait for running operations to finish first.
+   The confirmation shows calculation, scenario, and assignment counts. If the
+   facility or its saved history changes while confirming, deletion is blocked
+   until you review and confirm again.
 
 Validation failures retain form values and show an inline error. Saves and deletions
 show success messages. Facilities saved through the GUI require at least one equipment
@@ -124,22 +149,35 @@ History, Reports, and Settings complete the desktop workflow. The engineering di
 - Enter one row per equipment/temperature. The first ten columns are Equipment
   Name, Equipment Code, Equipment Type, Voltage Level, Current Capacity,
   Temperature, Normal, LTE, STE, and Load Dump. Name and Type are required;
-  metadata-only equipment is allowed. Temperature is °F, ratings/capacity are A,
-  and voltage is kV. Blank ratings stay missing; zero remains zero.
+  metadata-only equipment is allowed. Temperature is °F and ratings default to MVA
+  unless a unit is supplied. Capacity remains A and voltage is kV.
+  Blank ratings stay missing; zero remains zero.
 - **Import Excel…** reads `.xlsx` or `.xlsm`: select the file, sheet and header
   row, load a preview, map columns, and review validation. Check the confirmation
   box and click **Import equipment** to insert the entire batch atomically.
   No rows are written during preview or validation. Any error blocks the batch.
-- Extra columns are ignored. Rows group by optional Equipment Key, otherwise
-  code, otherwise the complete location/category/type identity, then name + type. Use distinct keys for distinct same-name equipment.
+- Utility reports ignore obsolete Celsius rating blocks, even when the heading
+  includes a Fahrenheit equivalent. Only Fahrenheit rating blocks are loaded.
+  The 41 source metadata fields are mapped or retained, including verification,
+  rating standards, sequence, source headings and notes. View retained information
+  in the equipment dialog's **Source information** tab. Editing equipment and
+  saving calculation/scenario snapshots preserves this information.
+- Rows group by optional Equipment Key, otherwise code, Cascade ID, or the
+  location/category/type/position/model identity, then name + type. Use distinct keys for distinct same-name equipment.
   Exported workbooks include keys automatically. Codes must be unique in the
-  database. Imports match Location + Equipment Category + Equipment Type, ignoring
-  case and extra spaces. Identical existing records are skipped. Changed matches,
+  database. Imports first match Cascade Equip ID or equipment number, then use
+  location/category/type plus position/model when available. IDs are not inferred
+  from sequence numbers. Matching ignores case and extra spaces. Identical existing records are skipped. Changed matches,
   ambiguous existing matches, and duplicate identities within a workbook block the
-  batch for review; imports never overwrite existing records. All three identity
-  fields are required for matching. Previously imported utility rows can also be
+  batch for review; imports never overwrite existing records. Records without IDs
+  require location/category/type for matching. Previously imported utility rows can also be
   recognized from their stored location description and category/name. Keep codes as
   Excel text to retain leading zeroes. Dates use `YYYY-MM-DD`.
+- **Reports → Equipment rating matrix** exports saved equipment with the source
+  metadata columns followed by 304 Fahrenheit day/night rating columns in MVA.
+  The Excel layout has separate temperature and condition headers; CSV uses
+  combined headers. Missing ratings remain blank, zeros stay zero. Source units
+  and provenance are included; this is a generated report, not an approval certificate.
 - Mapped formulas/error cells, conflicting metadata, duplicate temperatures,
   invalid or lossy numbers, and missing required fields are reported with source
   row numbers. Supply rating values directly; the importer evaluates no formulas.
@@ -157,10 +195,13 @@ remain open until the operation finishes. Excel parsing and validation are Qt-fr
 in `services/excel_service.py`; insertion uses the existing equipment service and
 repositories in one transaction. Replacement scenarios are available on the separate Scenarios page.
 
-## Replacement scenarios (Phase 5)
+## Replacement and removal scenarios
 
-1. Open **Scenarios** and select a facility, assigned equipment to replace, and an
-   unassigned repository record as its replacement. **Add equipment…** and
+1. Open **Scenarios** and select a facility and assigned equipment. Choose **Replace**
+   and an unassigned replacement, or **Remove** with no replacement. Click **Add change**
+   for each operation. You can combine multiple replacements and removals. Use
+   **Remove selected change** to correct the list. At least one equipment item must remain;
+   an item cannot be changed twice and each replacement must be distinct. **Add equipment…** and
    **Import Excel…** return here with the new equipment available for selection.
 2. Click **Calculate scenario**. The engine calculates current and proposed matrices
    independently across every temperature × condition. No assignment or history is
@@ -170,17 +211,17 @@ repositories in one transaction. Replacement scenarios are available on the sepa
    × 100, displayed to two decimal places. A zero current rating makes percentage
    change undefined; missing current or proposed data makes both changes unavailable.
    Missing data is never plotted as zero or counted as improvement/unchanged.
-4. **Discard Scenario** clears the preview without changing the facility.
-5. **Apply Replacement** requires explicit confirmation. The service rejects previews
+4. **Discard Scenario** clears the queued changes and preview without changing the facility.
+5. **Apply scenario** requires explicit confirmation. The service rejects previews
    if facility assignments, metadata, equipment ratings, or the calculation grid have
    changed. Calculate and review again in that case.
 6. Applying saves a current calculation snapshot, changes the `FacilityEquipment`
-   assignment, and saves a new proposed calculation in one transaction. Both snapshots
+   assignments for all queued changes, and saves a new proposed calculation in one transaction. Both snapshots
    are labeled with the old/new equipment IDs in history. Any failure rolls back the
    entire operation. Previous history and the old repository equipment remain intact.
    The application then opens the updated facility dashboard.
 
-Scenario previews remain temporary until **Save scenario** or **Apply Replacement**.
+Scenario previews remain temporary until **Save scenario** or **Apply scenario**.
 Saved and applied scenarios have independent immutable snapshots in History.
 Discard clears the working preview; it does not delete saved history. Applied
 before/after results are also retained as immutable calculation history. All comparisons and deterministic insight generation
@@ -194,7 +235,7 @@ services through background workers.
   (or double-click) to open its immutable report. History remains accessible after
   the live facility or equipment is deleted.
 - **Save scenario** archives a preview without changing assignments or creating
-  facility calculation runs. **Apply Replacement** automatically archives the
+  facility calculation runs. **Apply scenario** automatically archives the
   applied scenario and links its before/after calculation IDs in the same transaction.
   Older Phase 5 replacements remain available as labeled before/after calculation
   snapshots; scenario records created in Phase 6 are listed in the Scenarios tab.

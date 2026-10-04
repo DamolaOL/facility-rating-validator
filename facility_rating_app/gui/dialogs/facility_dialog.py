@@ -19,7 +19,7 @@ class FacilityDialog(QDialog):
         layout = QVBoxLayout(self)
         form = QFormLayout()
         self.fields = {}
-        for key, label in [("name", "Facility name *"), ("substation", "Substation *"),
+        for key, label in [("name", "Facility name *"), ("substation", "Substation (optional)"),
                            ("voltage", "Voltage (kV, optional)"), ("code", "Facility code"), ("description", "Description")]:
             field = QLineEdit(display(getattr(data, key, None)))
             self.fields[key] = field
@@ -79,9 +79,9 @@ class FacilityDialog(QDialog):
     def import_equipment(self) -> None:
         if self.equipment_service is None:
             return
-        dialog = ExcelImportDialog(self.equipment_service, self)
+        dialog = ExcelImportDialog(self.equipment_service, self, allow_facility_creation=False)
         if dialog.exec() == QDialog.DialogCode.Accepted:
             try:
-                self.refresh_equipment(dialog.imported_ids)
+                self.refresh_equipment(dialog.assigned_ids)
             except ValueError as exc:
                 self.error.setText(str(exc))
