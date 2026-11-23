@@ -90,11 +90,11 @@ def _conversion_factor(voltage: object) -> Decimal:
         raise ValueError("Current or voltage exceeds the supported conversion range.") from exc
 
 
-def amps_to_mva(value: object, voltage: object) -> Decimal:
+def amps_to_mva(value: object, voltage: object, *, round_to_whole: bool = True) -> Decimal:
     try:
         with localcontext(Context(prec=40)):
-            return (finite_decimal(value, "Current", nonnegative=True) * _conversion_factor(voltage)).quantize(
-                Decimal('1'), rounding=ROUND_HALF_UP)
+            mva = finite_decimal(value, "Current", nonnegative=True) * _conversion_factor(voltage)
+            return mva.quantize(Decimal("1"), rounding=ROUND_HALF_UP) if round_to_whole else mva
     except DecimalException as exc:
         raise ValueError("Current or voltage exceeds the supported conversion range.") from exc
 

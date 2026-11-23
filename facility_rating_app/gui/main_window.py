@@ -5,6 +5,8 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
 from facility_rating_app.services.scenario_service import ScenarioService
 from facility_rating_app.services.history_service import HistoryService
 from facility_rating_app.services.preferences_service import PreferencesService
+from facility_rating_app.gui.pages.interconnection_page import InterconnectionPage
+from facility_rating_app.services.interconnection_service import InterconnectionService
 from facility_rating_app.gui.pages.history_page import HistoryPage
 from facility_rating_app.gui.pages.reports_page import ReportsPage
 from facility_rating_app.gui.pages.settings_page import SettingsPage
@@ -78,6 +80,9 @@ class MainWindow(QMainWindow):
                 self.settings_page.saved.connect(self.apply_preferences)
                 self.calculations_page.preferences = preferences
                 self.apply_preferences(preferences.current)
+        self.sidebar.addItem("Interconnection Requests")
+        self.interconnection_page = InterconnectionPage(facilities, InterconnectionService(facilities.factory))
+        self.pages.addWidget(self.interconnection_page)
         body.addWidget(self.pages, 1)
         layout.addLayout(body, 1)
         footer = QLabel(DISCLAIMER)
@@ -105,7 +110,10 @@ class MainWindow(QMainWindow):
         """)
 
     def navigate(self, index: int) -> None:
-        if 0 <= index < self.pages.count():
+        if index == self.sidebar.count() - 1:
+            self.pages.setCurrentWidget(self.interconnection_page)
+            self.interconnection_page.refresh()
+        elif 0 <= index < self.pages.indexOf(self.interconnection_page):
             self.pages.setCurrentIndex(index)
             page = self.pages.currentWidget()
             if hasattr(page, "refresh"):
