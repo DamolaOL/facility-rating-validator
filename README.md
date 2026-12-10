@@ -7,6 +7,20 @@ dashboard with persistent calculation snapshots, Excel equipment import/export, 
 
 > Prototype engineering analysis tool. Results must be independently verified before operational use.
 
+## Desktop downloads
+
+Sign in to GitHub with an account that has read access to this private repository.
+
+| Platform | Download | Checksum |
+| --- | --- | --- |
+| macOS (Apple Silicon) | [Download v0.6.4 (ZIP)](https://github.com/DamolaOL/facility-rating-validator/releases/download/v0.6.4/FacilityRatingValidator-0.6.4-macOS-arm64.zip) | [SHA-256](https://github.com/DamolaOL/facility-rating-validator/releases/download/v0.6.4/FacilityRatingValidator-0.6.4-macOS-arm64.zip.sha256) |
+| macOS (Intel) | [Download v0.6.4 (ZIP)](https://github.com/DamolaOL/facility-rating-validator/releases/download/v0.6.4/FacilityRatingValidator-0.6.4-macOS-x64.zip) | [SHA-256](https://github.com/DamolaOL/facility-rating-validator/releases/download/v0.6.4/FacilityRatingValidator-0.6.4-macOS-x64.zip.sha256) |
+| Windows (64-bit) | [Download v0.6.3 (ZIP)](https://github.com/DamolaOL/facility-rating-validator/releases/download/v0.6.3/FacilityRatingValidator-0.6.3-Windows-x64.zip) | [SHA-256](https://github.com/DamolaOL/facility-rating-validator/releases/download/v0.6.3/FacilityRatingValidator-0.6.3-Windows-x64.zip.sha256) |
+
+Extract the entire ZIP before launching. On macOS, move the app to Applications.
+On Windows, keep the extracted files together and open `FacilityRatingValidator.exe`.
+These preview builds lack publisher signatures. The macOS app is also unnotarized.
+
 ## Ratings Tool Info guide workflow
 
 The application supports the supplied utility export and replacement guide:
@@ -454,7 +468,7 @@ must be converted explicitly before supplying data.
 
 ## Database
 
-For downloadable macOS and Windows packages, see [Building and releasing](docs/RELEASING.md).
+For instructions on building and publishing desktop packages, see [Building and releasing](docs/RELEASING.md).
 
 The default database is `facility_ratings.sqlite3` in a persistent per-user folder:
 

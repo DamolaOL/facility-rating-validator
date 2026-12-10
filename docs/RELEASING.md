@@ -52,29 +52,18 @@ interactive testing or establish compatibility with every OS version.
 
 ## GitHub downloads
 
-The repository is https://github.com/adeniyi12/facility-rating-validator.
+The repository is https://github.com/DamolaOL/facility-rating-validator.
 The `Desktop packages` Actions workflow builds Apple Silicon macOS, Intel macOS,
 and Windows x64 independently. Run it manually to get Actions artifacts without a
 release, or push a version tag matching `pyproject.toml` (for example `v0.6.3`).
 When all tests and packaged smoke checks pass, the tag workflow creates a **draft**
 release with the ZIPs and checksums. Inspect the assets, then publish the release.
 
-The source repository remains private. Public downloads are published separately
-in `adeniyi12/facility-rating-validator-downloads`, containing only installation
-instructions and release packages. The shareable release page is:
-
-`https://github.com/adeniyi12/facility-rating-validator-downloads/releases/tag/v0.6.3`
-
-Direct downloads follow:
-
-`https://github.com/adeniyi12/facility-rating-validator-downloads/releases/download/v0.6.3/FacilityRatingValidator-0.6.3-Windows-x64.zip`
-
-Use `macOS-arm64` or `macOS-x64` in place of `Windows-x64` for Mac downloads.
-These public links require no GitHub account. The existing workflow still creates
-draft releases in the private source repository. For future versions, download the
-approved ZIPs and checksums, verify their SHA-256 values, and publish those assets
-in the public downloads repository. Update its README links to the new version.
-Do not copy source commits, working databases, or local settings into that repository.
+Publish packages in [GitHub Releases](https://github.com/DamolaOL/facility-rating-validator/releases).
+Only people with repository read access can download them. After publishing,
+update the [desktop downloads](../README.md#desktop-downloads) table with the
+ZIP and SHA-256 links for each available platform. Keep the previous version
+linked for any platform that does not yet have a new build.
 
 ## Signing
 
